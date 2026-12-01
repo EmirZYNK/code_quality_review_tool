@@ -7,22 +7,24 @@ from __future__ import annotations
 
 import ast
 import json
+from html import escape
 
 import pandas as pd
 import streamlit as st
 import streamlit.components.v1 as components
+from quality_studio.graphview import render_dependency_graph
 
 from quality_studio.astview import category_counts, finding_nodes, rule_table, tree_text
-from quality_studio.benchmark import BenchmarkOptions, benchmark, docker_status, summarize
+from quality_studio.benchmark import BenchmarkOptions, benchmark, benchmark_project, docker_status, summarize
 from quality_studio.codeview import render_code
 from quality_studio.compare import evaluate_dataset, load_dataset
 from quality_studio.diffview import render_side_by_side
 from quality_studio.engine import analyze
 from quality_studio.evaluation import evaluate
-from quality_studio import hybrid, llm
+from quality_studio import hybrid, llm, project_agent, project_index
 from quality_studio.impact import impact, patch_effects
 from quality_studio.models import CATEGORY_TR, CONFIDENCE_TR, SEVERITY_TR
-from quality_studio.project_scan import analyzed, project_summary, scan_archive
+from quality_studio.project_scan import _analyze_source, analyzed, project_summary, scan_archive
 from quality_studio.refactor import apply, suggest, unified_diff
 from quality_studio.report import to_html, to_json, to_sarif
 
@@ -43,11 +45,52 @@ def process(value):
         pass
 '''
 
+DEMO_PROJECT = {
+    "db.py": (
+        'def get_user(conn, user_id):\n'
+        '    """Kullanıcıyı id ile getirir."""\n'
+        '    query = "SELECT id, name FROM users WHERE id = " + str(user_id)\n'
+        '    return conn.execute(query).fetchone()\n'
+    ),
+    "routes.py": (
+        'from db import get_user\n\n\n'
+        'def handle_profile(conn, request_id):\n'
+        '    if request_id == None:\n'
+        '        return None\n'
+        '    return get_user(conn, request_id)\n'
+    ),
+    "tests/test_routes.py": (
+        'import sqlite3\n'
+        'import unittest\n'
+        'from routes import handle_profile\n\n\n'
+        'class ProfileTests(unittest.TestCase):\n'
+        '    def test_profile_and_none(self):\n'
+        '        conn = sqlite3.connect(":memory:")\n'
+        '        conn.execute("CREATE TABLE users (id INTEGER, name TEXT)")\n'
+        '        conn.execute("INSERT INTO users VALUES (1, \'Ada\')")\n'
+        '        self.assertIsNone(handle_profile(conn, None))\n'
+        '        self.assertEqual(handle_profile(conn, 1), (1, "Ada"))\n'
+    ),
+}
+
 st.set_page_config(page_title="Code Quality Studio", page_icon="◈", layout="wide")
 st.markdown(
     """<style>
     .block-container{max-width:1240px;padding-top:2rem}
     [data-testid="stMetric"]{background:#121f2e;border:1px solid #2a3a50;border-radius:12px;padding:14px}
+    [data-testid="stMetricLabel"],[data-testid="stMetricLabel"] p,[data-testid="stMetricValue"]{color:#f1f5f9 !important}
+    [data-testid="stMetricDelta"]{color:#5eead4 !important}
+    .qs-card{border:1px solid rgba(148,163,184,.35);border-left:4px solid #60a5fa;border-radius:10px;
+             padding:12px 16px;margin:8px 0;background:rgba(148,163,184,.06)}
+    .qs-card.high,.qs-card.critical{border-left-color:#ef4444;background:rgba(239,68,68,.06)}
+    .qs-card.medium{border-left-color:#f59e0b;background:rgba(245,158,11,.06)}
+    .qs-card.ok{border-left-color:#22c55e;background:rgba(34,197,94,.06)}
+    .qs-card-head{font-weight:600;margin-bottom:6px;display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+    .qs-pill{font-size:11px;padding:2px 8px;border-radius:999px;font-weight:600;background:rgba(148,163,184,.2)}
+    .qs-pill.high,.qs-pill.critical{background:rgba(239,68,68,.18);color:#dc2626}
+    .qs-pill.medium{background:rgba(245,158,11,.18);color:#b45309}
+    .qs-pill.ok{background:rgba(34,197,94,.18);color:#15803d}
+    .qs-card p{margin:4px 0;font-size:14px;line-height:1.5}
     </style>""",
     unsafe_allow_html=True,
 )
@@ -78,7 +121,7 @@ def _header() -> None:
     if settings.resolved_key():
         llm_col.success(f"**LLM katmanı:** anahtar hazır ({settings.provider} · {settings.resolved_model()}).")
     else:
-        llm_col.info("**LLM katmanı:** API anahtarı girilmedi. Hibrit İnceleme sekmesinden girebilirsiniz.")
+        llm_col.info("**LLM katmanı:** API anahtarı girilmedi. İnceleme sekmelerinden girebilirsiniz.")
 
 
 def _read_upload(upload, limit: int = MAX_SOURCE_BYTES) -> str | None:
@@ -119,7 +162,7 @@ def _impact_tables(effect: dict) -> None:
     for key, title in (("resolved_rules", "Çözülen bulgular"), ("introduced_rules", "Yeni bulgular")):
         if effect[key]:
             st.markdown(f"**{title}**")
-            st.dataframe(effect[key], hide_index=True)
+            st.dataframe(effect[key], hide_index=True, use_container_width=True)
 
 
 def _impact_downloads(before: str, after: str, effect: dict) -> None:
@@ -243,7 +286,7 @@ def _static_tree(code: str, findings: list[dict]) -> None:
 def _static_findings(code: str, findings: list[dict]) -> None:
     st.markdown("#### 2) Hangi kural hangi düğümde tetiklendi?")
     if findings:
-        st.dataframe(finding_nodes(code, findings), hide_index=True)
+        st.dataframe(finding_nodes(code, findings), hide_index=True, use_container_width=True)
         st.markdown("#### 3) Kategorilere göre dağılım")
         st.bar_chart(pd.Series(category_counts(findings), name="Bulgu"))
     else:
@@ -255,7 +298,7 @@ def _static_catalog(findings: list[dict]) -> None:
     rows = rule_table(findings)
     only_hits = st.checkbox("Yalnızca bu kodda tetiklenen kurallar", value=False, key="catalog_hits")
     shown = [r for r in rows if r["Bu kodda"] > 0] if only_hits else rows
-    st.dataframe(shown, hide_index=True)
+    st.dataframe(shown, hide_index=True, use_container_width=True)
     st.caption(f"Toplam {len(rows)} kural. Her kuralın kısa açıklaması ve düzeltme önerisi tabloda yer alır.")
 
 
@@ -460,7 +503,7 @@ def _dynamic_tab() -> None:
 
 def _llm_settings() -> llm.Settings:
     ss = st.session_state
-    return llm.Settings(provider=ss.get("llm_provider", "Google Gemini"), model=ss.get("llm_model_name", ""),
+    return llm.Settings(provider=ss.get("llm_provider", "Anthropic Claude"), model=ss.get("llm_model_name", ""),
                         api_key=ss.get("llm_key", ""))
 
 
@@ -507,11 +550,8 @@ def _llm_connection() -> tuple[llm.Settings, bool]:
             st.caption("Anahtarınızın kullanabildiği modeller (birini yukarıdaki kutuya yazın):")
             st.code(", ".join(models), language=None)
     live = st.toggle("Canlı çağrı yap (kapalıysa önce kayıtlı yanıt kullanılır)", value=True, key="llm_live")
-    st.caption("Ücretsiz katmanda gönderilen kod Google tarafından ürün geliştirmede kullanılabilir. "
-               "Gizli ya da özel kod göndermeyin; örnek veya kendi proje kodunuzla kullanın.")
-    st.caption("**Kota:** ücretsiz katmanda model başına yaklaşık dakikada 5, günde 20 istek vardır. Hibrit inceleme düğmesi 1 istektir. "
-               "Sunumdan önce örnek kodla bir kez çalıştırın; aynı kodla tekrar çağrıda 'Canlı çağrı' kapalıysa "
-               "kayıtlı yanıt kullanılır ve kota harcanmaz.")
+    st.caption("Geliştirme için `claude-haiku-5-5`, sunum/final için `claude-sonnet-5-5` önerilir. "
+               "Aynı kodla tekrar çağrıda 'Canlı çağrı' kapalıysa kayıtlı yanıt kullanılır ve kota harcanmaz.")
     return _llm_settings(), live
 
 
@@ -550,28 +590,270 @@ def _llm_fresh(name: str, code: str) -> dict | None:
 STATUS_TR = {"ast_overlap": "AST ile örtüşüyor", "unverified": "Doğrulanmadı (öneri)"}
 
 
-def _project_tab() -> None:
-    st.write("Bir Python projesinin ZIP dosyasını yükleyin. Dosyalar statik olarak incelenir; "
-             "`__pycache__`, sanal ortamlar ve `.git` atlanır.")
+# --------------------------------------------------------------------------- Proje Hibrit İnceleme (Çok Dosyalı)
+
+def _demo_project_entries() -> list[dict]:
+    return [_analyze_source(path, source.encode("utf-8"), None) for path, source in DEMO_PROJECT.items()]
+
+
+def _set_project_files(files: list[dict]) -> None:
+    st.session_state["proj_files"] = files
+    st.session_state["proj_index"] = project_index.build_project_index(files)
+    for key in ("proj_review", "proj_bench", "proj_cases"):
+        st.session_state.pop(key, None)
+
+
+def _project_loader() -> tuple[list[dict] | None, dict | None]:
+    st.write("Bir Python projesinin ZIP dosyasını yükleyin veya çok dosyalı örnek projeyi kullanın. "
+             "`__pycache__`, sanal ortamlar ve `.git` otomatik atlanır.")
     archive = st.file_uploader("Proje ZIP dosyası", type=["zip"], key="project_zip")
-    if archive is None or not st.button("Projeyi tara"):
-        return
-    try:
-        files = scan_archive(archive.getvalue())
-    except ValueError as exc:
-        st.error(str(exc))
-        return
+    c1, c2 = st.columns(2)
+    if c1.button("Projeyi tara", disabled=archive is None, key="proj_scan_btn") and archive is not None:
+        try:
+            _set_project_files(scan_archive(archive.getvalue()))
+        except ValueError as exc:
+            st.error(str(exc))
+    if c2.button("Hazır çok dosyalı örnek projeyi yükle", key="proj_demo_btn"):
+        _set_project_files(_demo_project_entries())
+    return st.session_state.get("proj_files"), st.session_state.get("proj_index")
+
+
+def _project_map_section(files: list[dict], index: dict) -> None:
+    st.markdown("#### 1) Proje Haritası ve Statik AST Özeti")
     summary = project_summary(files)
-    cols = st.columns(4)
+    cols = st.columns(5)
     cols[0].metric("İncelenen dosya", f"{summary['analyzed_files']}/{summary['files']}")
-    cols[1].metric("Bulgu", summary["issues"])
+    cols[1].metric("AST bulgusu", summary["issues"])
     cols[2].metric("Yüksek öncelik", summary["high_priority"])
-    cols[3].metric("Sözdizimi hatalı dosya", summary["syntax_error_files"])
-    st.dataframe([{k: v for k, v in f.items() if k in ("file", "line", "rule", "severity", "category", "message")}
-                  for f in summary["findings"]], hide_index=True)
+    cols[3].metric("Import bağlantısı", len(index["edges"]))
+    cols[4].metric("Test dosyası", len(index["test_files"]))
+    t1, t2, t3 = st.tabs(["Bağımlılık grafiği", "Dosya haritası", "AST bulguları"])
+    with t1:
+        components.html(render_dependency_graph(index), height=560, scrolling=False)
+        if index["edges"]:
+            with st.expander("Bağlantı tablosu", expanded=False):
+                st.dataframe([{"Kaynak": e["from"], "Hedef": e["to"], "Semboller": ", ".join(e["symbols"])}
+                              for e in index["edges"]], hide_index=True, use_container_width=True)
+    with t2:
+        rows = [{"Dosya": m["path"], "Satır": m["lines"], "Skor": m["score"] or "–",
+                 "Bulgu": len([f for f in m["findings"] if f["category"] != "AI Pattern"]),
+                 "Fonksiyon": len(m["functions"]), "Sınıf": len(m["classes"])}
+                for m in index["files"].values()]
+        st.dataframe(rows, hide_index=True, use_container_width=True)
+    with t3:
+        st.dataframe([{"Dosya": f["file"], "Satır": f["line"], "Kural": f["rule"],
+                       "Kategori": _category_tr(f["category"]), "Önem": _severity_tr(f["severity"]),
+                       "Bulgu": f["message"]} for f in summary["findings"]], hide_index=True, use_container_width=True)
     entries = analyzed(files)
-    st.download_button("SARIF indir", to_sarif(entries), file_name="results.sarif.json")
-    st.download_button("JSON indir", to_json(entries), file_name="project_review.json")
+    d1, d2 = st.columns(2)
+    d1.download_button("SARIF indir", to_sarif(entries), file_name="results.sarif.json", key="proj_sarif")
+    d2.download_button("JSON indir", to_json(entries), file_name="project_review.json", key="proj_json")
+
+
+def _project_llm_settings() -> tuple[llm.Settings, bool, int]:
+    ss = st.session_state
+    with st.expander("Claude bağlantı ve bütçe ayarları", expanded=not ss.get("proj_llm_key") and not ss.get("llm_key")):
+        st.selectbox("Sağlayıcı", ["Anthropic Claude"], key="proj_llm_provider")
+        st.text_input("Anthropic API anahtarı (boşsa Hibrit İnceleme sekmesindeki anahtar kullanılır)",
+                      type="password", key="proj_llm_key")
+        st.text_input("Model adı (geliştirme: claude-haiku-5-5 · sunum: claude-sonnet-5-5)",
+                      value="claude-haiku-5-5", key="proj_llm_model")
+        max_turns = st.slider("Maksimum ajan turu (bütçe koruması)", 2, 8, 6, key="proj_max_turns")
+    live = st.toggle("Canlı çağrı yap (kapalıysa kayıtlı yanıt kullanılır)", value=True, key="proj_llm_live")
+    key = ss.get("proj_llm_key") or ss.get("llm_key", "")
+    settings = llm.Settings(provider="Anthropic Claude", model=ss.get("proj_llm_model", "claude-haiku-5-5"), api_key=key)
+    return settings, live, max_turns
+
+
+def _cross_finding_card(item: dict) -> str:
+    sev = item["severity"] if item["severity"] in ("critical", "high", "medium", "low") else "low"
+    rel = f" → <code>{escape(item['related_path'])}</code>" if item.get("related_path") else ""
+    return (
+        f'<div class="qs-card {sev}">'
+        f'<div class="qs-card-head">'
+        f'<span class="qs-pill {sev}">{escape(_severity_tr(sev).upper())}</span>'
+        f'<span class="qs-pill">{escape(_category_tr(item["category"]))}</span>'
+        f'<span><code>{escape(item["path"])}:{item["line"]}</code>{rel} · {escape(item["title"])}</span>'
+        f'</div>'
+        f'<p><b>Neden:</b> {escape(item["why"])}</p>'
+        f'<p><b>Öneri:</b> {escape(item["fix"])}</p>'
+        f'</div>'
+    )
+
+
+def _verdict_card_html(item: dict) -> str:
+    verdict = item.get("karar") or "karar_yok"
+    style_cls = "ok" if verdict == "onayla" else ("medium" if verdict == "baglama_bagli" else "low")
+    verdict_label = {"onayla": "Onaylandı", "yanlis_pozitif": "Elendi", "baglama_bagli": "Bağlama bağlı"}.get(verdict, verdict)
+    fix = f'<p><b>Öneri:</b> {escape(item["duzeltme"])}</p>' if item.get("duzeltme") else ""
+    return (
+        f'<div class="qs-card {style_cls}">'
+        f'<div class="qs-card-head">'
+        f'<span class="qs-pill {style_cls}">{escape(verdict_label)}</span>'
+        f'<span class="qs-pill">{escape(item["rule"])}</span>'
+        f'<span><code>{escape(item["path"])}:{item["line"]}</code></span>'
+        f'</div>'
+        f'<p><b>Gerekçe:</b> {escape(item["gerekce"] or item.get("neden", ""))}</p>'
+        f'{fix}'
+        f'</div>'
+    )
+
+
+def _project_agent_results(review: dict) -> None:
+    _llm_badge(review)
+    data = review["data"]
+    if data.get("ozet"):
+        st.info("**Proje Özeti:** " + data["ozet"])
+    usage = review.get("usage") or {}
+    if usage:
+        st.caption(f"Token kullanımı — Girdi: {usage.get('input_tokens', 0)} · "
+                   f"Önbellek okuma: {usage.get('cache_read_input_tokens', 0)} · "
+                   f"Çıktı: {usage.get('output_tokens', 0)}")
+    trace = review.get("trace") or []
+    with st.expander(f"Ajan izleme günlüğü ({len(trace)} araç çağrısı)", expanded=bool(trace)):
+        if trace:
+            st.dataframe([{"Tur": t["turn"], "Araç": t["tool"], "Parametre": json.dumps(t["input"], ensure_ascii=False),
+                           "Durum": "Hata" if t["error"] else "OK"} for t in trace],
+                         hide_index=True, use_container_width=True)
+        else:
+            st.caption("Model ek araç çağırmadan yanıt verdi.")
+    cross = data.get("capraz_bulgular") or []
+    st.markdown("##### Çapraz dosya ve mimari bulgular (Claude)")
+    if cross:
+        st.markdown("".join(_cross_finding_card(item) for item in cross), unsafe_allow_html=True)
+    else:
+        st.caption("Ek çapraz dosya bulgusu bildirilmedi.")
+    verdicts = data.get("dogrulama_kararlari") or []
+    if verdicts:
+        with st.expander(f"AST bulguları hakkında Claude kararları ({len(verdicts)})", expanded=True):
+            st.markdown("".join(_verdict_card_html(item) for item in verdicts), unsafe_allow_html=True)
+
+
+def _project_agent_section(files: list[dict], index: dict) -> dict | None:
+    st.markdown("#### 2) Claude Proje Ajanı (Dinamik İnceleme)")
+    st.caption("Claude önce proje haritasını alır, ardından yalnızca ilgili dosyaları araçlarla okuyarak "
+               "çapraz dosya açıklarını, AST doğrulamalarını ve çok dosyalı yamaları üretir.")
+    settings, live, max_turns = _project_llm_settings()
+    has_key = bool(settings.resolved_key())
+    if not has_key:
+        st.info("Claude API anahtarı girilmedi (ücretli katman: claude-haiku-5-5 ile ~$0.005/inceleme).")
+    consent = st.checkbox("Proje kodlarının Anthropic Claude'a gönderileceğini anlıyorum", key="proj_consent")
+    if st.button("Projeyi Claude ile dinamik incele", disabled=not (has_key and consent), key="proj_agent_run"):
+        try:
+            with st.spinner("Claude projeyi araçlarla inceliyor..."):
+                outcome = project_agent.review_project(files, settings, live=live, max_turns=max_turns)
+        except llm.LLMError as exc:
+            st.error(str(exc))
+        else:
+            st.session_state["proj_review"] = outcome
+            if outcome["data"].get("test_girdileri"):
+                st.session_state["proj_cases"] = json.dumps(outcome["data"]["test_girdileri"], ensure_ascii=False, indent=1)
+            st.rerun()
+    review = st.session_state.get("proj_review")
+    if review:
+        _project_agent_results(review)
+    return review
+
+
+def _project_patches_section(index: dict, review: dict | None) -> tuple[list[dict], dict | None]:
+    st.markdown("#### 3) Çok Dosyalı Öneriler ve Statik Sözleşme Kontrolü")
+    patches = (review or {}).get("data", {}).get("yamalar") or []
+    if not patches:
+        st.caption("Henüz çok dosyalı düzeltme yaması yok. Önce Claude incelemesini çalıştırın.")
+        return [], None
+    selected = []
+    for i, patch in enumerate(patches):
+        label = f"{patch['path']} ({len(patch['degisiklikler'])} değişiklik)"
+        if st.checkbox(label, value=True, key=f"proj_patch_{i}"):
+            selected.append(patch)
+            if patch["degisiklikler"]:
+                st.caption("• " + "; ".join(patch["degisiklikler"]))
+    if not selected:
+        return [], None
+    check = project_agent.verify_project_patches(index, selected)
+    (st.success if check["verified"] else st.error)(
+        "Çok dosyalı statik doğrulama geçti." if check["verified"] else "Statik doğrulama başarısız.")
+    _check_table(check)
+    chosen_file = st.selectbox("Farkını görmek istediğiniz dosya", [p["path"] for p in selected], key="proj_diff_file")
+    patch_obj = next(p for p in selected if p["path"] == chosen_file)
+    before_src = index["sources"][chosen_file]
+    with st.expander("Yan yana fark (Önce → Sonra)", expanded=True):
+        lines = max(len(before_src.splitlines()), len(patch_obj["kod"].splitlines()))
+        components.html(render_side_by_side(before_src, patch_obj["kod"], analyze(before_src).issues,
+                                            analyze(patch_obj["kod"]).issues),
+                        height=min(650, max(240, 100 + lines * 23)), scrolling=True)
+    return selected, check
+
+
+def _parse_project_cases(cases_text: str) -> tuple[list, str | None]:
+    try:
+        parsed = json.loads(cases_text)
+    except ValueError as exc:
+        return [], f"Geçersiz JSON: {exc}"
+    if not isinstance(parsed, list):
+        return [], "Senaryo listesi JSON dizisi olmalı."
+    return parsed, None
+
+
+def _show_project_dyn_result(dyn: dict | None) -> None:
+    if not dyn:
+        return
+    if dyn.get("ok"):
+        st.success(dyn.get("summary_text", "Dinamik doğrulama başarılı."))
+    else:
+        st.error(dyn.get("error", "Dinamik doğrulama başarısız."))
+    if dyn.get("coverage"):
+        st.caption("Çalışma zamanı satır kapsamı (testlerin dokunduğu satır sayısı):")
+        st.dataframe([{"Dosya": k, "Çalışan satır": v} for k, v in dyn["coverage"].items()],
+                     hide_index=True, use_container_width=True)
+
+
+def _project_dynamic_section(index: dict, selected: list[dict], check: dict | None) -> None:
+    st.markdown("#### 4) Dinamik Proje Doğrulaması ve Karar Kartı")
+    if not selected:
+        st.caption("Çalıştırmak için önce en az bir dosya yaması seçin.")
+        return
+    if index["test_files"]:
+        st.success(f"Projede {len(index['test_files'])} test dosyası bulundu ({', '.join(index['test_files'])}). "
+                   "Önce ve Sonra sürümlerinde otomatik koşturulacak.")
+    st.session_state.setdefault("proj_cases", "[]")
+    cases, cases_err = _parse_project_cases(st.text_area("Ek çok dosyalı test senaryoları (JSON)",
+                                                         key="proj_cases", height=180))
+    if cases_err:
+        st.error(cases_err)
+    default_idx = 0 if docker_status()["daemon"] else 1
+    mode_label = st.selectbox("Çalışma modu", [MODE_DOCKER, MODE_LOCAL], index=default_idx, key="proj_bench_mode")
+    mode = "docker" if mode_label == MODE_DOCKER else "yerel"
+    consent = st.checkbox("Tüm projenin seçilen ortamda çalıştırılacağını onaylıyorum", key="proj_bench_consent")
+    if st.button("Projeyi çalıştırarak doğrula", disabled=not consent or bool(cases_err), key="proj_bench_run"):
+        after_sources = project_agent.apply_project_patches(index["sources"], selected)
+        with st.spinner(SPINNER_TEXT):
+            res = benchmark_project(index["sources"], after_sources, cases=cases or None,
+                                    run_tests=bool(index["test_files"]), options=BenchmarkOptions(mode=mode, timeout=60))
+        st.session_state["proj_bench"] = res
+    dyn = st.session_state.get("proj_bench")
+    _show_project_dyn_result(dyn)
+    allow_change = st.checkbox("Güvenlik/düzeltme nedeniyle davranış değişikliği bekleniyor", key="proj_allow_change")
+    verdict = project_agent.project_verdict(check, dyn, allow_change)
+    box = {"kabul": st.success, "kabul_uyari": st.warning, "kismen": st.info,
+           "bekliyor": st.info, "red": st.error}[verdict["decision"]]
+    box(verdict["title"])
+    if verdict["rows"]:
+        st.table(pd.DataFrame([{"Katman": r["layer"], "Durum": BADGE_MARK[r["status"]], "Sonuç": r["text"]}
+                               for r in verdict["rows"]]).set_index("Katman"))
+    report = {"verdict": verdict, "static_verification": check, "dynamic": dyn}
+    st.download_button("Proje karar raporunu indir (JSON)", json.dumps(report, indent=2, ensure_ascii=False),
+                       file_name="project_hybrid_report.json", key="proj_report_dl")
+
+
+def _project_tab() -> None:
+    files, index = _project_loader()
+    if not files or not index:
+        return
+    _project_map_section(files, index)
+    review = _project_agent_section(files, index)
+    selected, check = _project_patches_section(index, review)
+    _project_dynamic_section(index, selected, check)
 
 
 def _comparison_rows(pair: dict) -> list[dict]:
@@ -595,7 +877,7 @@ def _label_summary(result: dict) -> None:
              "mean_ai_indicator_density": "Ort. YZ göstergesi yoğunluğu"}
     st.markdown("**Etiket özeti**")
     st.dataframe([{"Etiket": k, **{names.get(n, n): v for n, v in s.items() if n != "category_counts"}}
-                  for k, s in result["labels"].items()], hide_index=True)
+                  for k, s in result["labels"].items()], hide_index=True, use_container_width=True)
 
 
 def _dataset_tab() -> None:
@@ -617,7 +899,7 @@ def _dataset_tab() -> None:
     _label_summary(result)
     for pair in result["comparisons"]:
         st.markdown(f"**{pair['a']} ve {pair['b']}** (n = {pair['n_a']} / {pair['n_b']})")
-        st.dataframe(_comparison_rows(pair), hide_index=True)
+        st.dataframe(_comparison_rows(pair), hide_index=True, use_container_width=True)
         st.caption(f"Sözdizimi hata oranı farkı (Fisher exact p): {pair['syntax_error_fisher_p']}")
     st.download_button("Değerlendirme JSON'unu indir", json.dumps(result, indent=2, ensure_ascii=False),
                        file_name="evaluation.json")
@@ -636,10 +918,11 @@ def _evaluation_tab() -> None:
     cols[2].metric("Duyarlılık (recall)", micro["recall"])
     cols[3].metric("F1", micro["f1"])
     st.caption(f"%95 GA: kesinlik {micro['precision_ci95']}, duyarlılık {micro['recall_ci95']}. " + report["caveat"])
-    st.dataframe([{"kural": rule, **row} for rule, row in report["rules"].items()], hide_index=True)
+    st.dataframe([{"kural": rule, **row} for rule, row in report["rules"].items()],
+                 hide_index=True, use_container_width=True)
     if report["mismatches"]:
         st.markdown("**Etiketler ile motor arasındaki farklar**")
-        st.dataframe(report["mismatches"], hide_index=True)
+        st.dataframe(report["mismatches"], hide_index=True, use_container_width=True)
 
 
 BADGE_COLOR = {"ok": "green", "warn": "orange", "fail": "red", "na": "gray"}
@@ -783,7 +1066,8 @@ def _hybrid_extra_issues(review: dict) -> None:
     if extras:
         st.dataframe([{"Satır": r["line"], "Kategori": _category_tr(r["category"]), "Başlık": r["title"],
                        "Neden": r["why"], "Öneri": r["fix"], "Durum": STATUS_TR[r["status"]],
-                       "Örtüşen kural": ", ".join(r["ast_rules"])} for r in extras], hide_index=True)
+                       "Örtüşen kural": ", ".join(r["ast_rules"])} for r in extras],
+                     hide_index=True, use_container_width=True)
         st.caption("**Doğrulanmadı (öneri):** LLM'in görüşü; statik kurallar teyit edemedi. Kesin bulgu sayılmaz, skora "
                    "girmez. Satır ve alıntı gerçek koda uyduğu için listelendi.")
     else:
@@ -820,7 +1104,7 @@ def _ast_section(snapshot: str, result) -> None:
     if result.findings:
         st.dataframe([{"Satır": f["line"], "Kural": f["rule"], "Kategori": _category_tr(f["category"]),
                        "Önem": _severity_tr(f["severity"]), "Bulgu": f["message"]} for f in result.issues],
-                     hide_index=True)
+                     hide_index=True, use_container_width=True)
         st.caption("Bu tablo yalnızca AST'nin bulduklarıdır. Aşağıda LLM her birini doğrular ya da eler.")
 
 
@@ -959,7 +1243,7 @@ def _hybrid_bench_result(stored: dict) -> None:
     result = stored["result"]
     mode_text = "Docker (izole)" if stored["mode"] == "docker" else "Yerel yedek (izole değil)"
     if result.get("cases"):
-        st.dataframe(_case_rows(result), hide_index=True)
+        st.dataframe(_case_rows(result), hide_index=True, use_container_width=True)
     if not result.get("ok"):
         st.error(result.get("error", "Ölçüm başarısız"))
         return
@@ -971,7 +1255,7 @@ def _hybrid_bench_result(stored: dict) -> None:
                        "Sonra (ms)": round(f["after_ms"], 4),
                        "Hız oranı": f"{f['speedup']:.2f}×" if f["speedup"] else "–",
                        "Sonuç": "daha hızlı" if f["faster"] else ("YAVAŞ" if f["slower"] else "belirgin fark yok")}
-                      for f in speeds], hide_index=True)
+                      for f in speeds], hide_index=True, use_container_width=True)
         st.caption(f"{hybrid.MIN_MEANINGFUL_MS} ms'den küçük süre farkları gürültü sayılır.")
     st.caption(f"Çalışma modu: {mode_text}. Süre ve bellek, Önce sürümünün en yavaş kaldığı girdi "
                f"({result.get('headline_case', '–')}) için raporlanır. Süre ve bellek ayrı turlarda ölçülür; "
@@ -1196,25 +1480,24 @@ def _guide_text() -> None:
     with st.expander("Slayttaki maddeler araçta nerede?", expanded=True):
         st.markdown(
             "- **Hibrit inceleme motoru:** *Hibrit İnceleme* sekmesi (AST + LLM + çalıştırma, tek ekranda).\n"
+            "- **Çok dosyalı proje ajanı:** *Proje ve Değerlendirme → Proje (ZIP)* sekmesi (Claude Tool-Use + Bağımlılık Grafiği + Docker Test).\n"
             "- **Sorun sınıflandırması:** her bulgunun kategorisi (güvenlik, performans, kod kokusu, stil...) kartlarda ve grafikte.\n"
-            "- **Açıklanmış öneriler:** her bulguda kuralın neden/nasıl metni, LLM'den gelen bu koda özgü açıklama.\n"
             "- **Karşılaştırmalı değerlendirme:** *Proje ve Değerlendirme* sekmesi (İnsan vs YZ, kural kesinliği/duyarlılığı).")
     with st.expander("Hocaya doğru ve yanlış söylemek"):
         st.markdown(
-            "- Doğru: \"LLM düzeltmeyi önerdi; AST bulgunun gittiğini ve yeni bulgu çıkmadığını doğruladı; "
-            "çalıştırma denenen girdilerde çıktının aynı kaldığını ve hızı ölçtü.\"\n"
+            "- Doğru: \"Claude önce AST haritasını gördü, araçlarla ilgili dosyaları okuyup çapraz sorunları buldu; "
+            "AST imzaları ve kuralları doğruladı; Docker proje testlerini koşup kapsamı ve davranışı ölçtü.\"\n"
             "- Yanlış: \"Araç kodu otomatik düzeltti ve doğruluğu kanıtladı.\" Düzeltmeyi LLM önerir; kanıt yalnızca "
-            "denenen girdiler içindir.\n"
+            "denenen girdiler ve mevcut testler içindir.\n"
             "- Dinamik ölçüm bir bulgunun *giderildiğini* kanıtlamaz (ör. SQL enjeksiyonu); davranışın korunduğunu "
-            "ve hızı gösterir.\n"
-            "- Fonksiyonu olmayan düz script ölçülemez; araç bunu açıkça söyler.")
+            "ve hızı gösterir.")
     with st.expander("Önerilen canlı gösterim akışı"):
         st.markdown(
-            "1. Hazır örnek kodla **Kodu analiz et**: statik bulgular ve rozetler.\n"
-            "2. **Hibrit incelemeyi çalıştır**: LLM her bulguyu doğrular ya da eler, açıklar, düzeltir, test girdisi önerir (kota: 1 istek).\n"
-            "3. **Önce | Sonra** statik doğrulamasını göster; Sonra kutusunu düzenleyip her şeyin yeniden hesaplandığını göster.\n"
-            "4. **Ölçerek doğrula**: girdi başına çıktı aynı mı, hız oranı.\n"
-            "5. **Karar kartı**: üç katmanın tek kararı. İnternet kesilirse son başarılı yanıt *kayıtlı yanıt* uyarısıyla gelir.")
+            "1. *Hibrit İnceleme* sekmesinde tek dosya örneğiyle AST + LLM + dinamik akışı gösterin.\n"
+            "2. *Proje ve Değerlendirme → Proje (ZIP)* sekmesinde **Hazır çok dosyalı örnek projeyi yükle** düğmesine basın.\n"
+            "3. Bağımlılık grafiğini gösterin (`routes.py → db.py`), ardından **Projeyi Claude ile dinamik incele** deyin.\n"
+            "4. Ajanın adım adım hangi dosyaları okuduğunu (Trace), çok dosyalı statik sözleşme doğrulamasını ve "
+            "Docker/yerel test + satır kapsamı sonucunu **Karar Kartı** ile sunun.")
 
 
 def _evaluation_group() -> None:

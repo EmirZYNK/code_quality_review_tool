@@ -29,7 +29,15 @@ from pathlib import Path
 from .config import Config
 from .impact import impact
 
+ANTHROPIC_VERSION = "2023-06-01"
+
 PROVIDERS = {
+    "Anthropic Claude": {
+        "kind": "anthropic",
+        "base": "https://api.anthropic.com/v1",
+        "default_model": "claude-haiku-5-5",
+        "env": "ANTHROPIC_API_KEY",
+    },
     "Google Gemini": {
         "kind": "gemini",
         "base": "https://generativelanguage.googleapis.com/v1beta",
@@ -64,12 +72,14 @@ BEHAVIOR_RULE = (
     "'degisiklikler' içinde kısaca yaz. Küçük ama güvenli bir iyileştirme, riskli büyük bir yeniden yazmadan iyidir.\n"
 )
 MAX_CODE_CHARS = 20_000
-TIMEOUT_SECONDS = 60
-
+TIMEOUT_SECONDS = 180
 
 # Sağlayıcı geçici olarak yoğunsa (5xx) önce aynı modeli kısa beklemelerle yeniden dener, olmazsa yedek modellere geçer.
 RETRY_DELAYS = (2, 4)
-FALLBACK_MODELS = {"Google Gemini": ("gemini-2.5-flash", "gemini-2.5-flash-lite")}
+FALLBACK_MODELS = {
+    "Anthropic Claude": ("claude-sonnet-5-5",),
+    "Google Gemini": ("gemini-2.5-flash", "gemini-2.5-flash-lite"),
+}
 _sleep = time.sleep
 
 
@@ -98,6 +108,17 @@ class Settings:
 
 # --------------------------------------------------------------------------- ağ katmanı
 
+def _extract_error_detail(exc: urllib.error.HTTPError) -> str:
+    try:
+        raw = exc.read().decode("utf-8", errors="ignore")
+        data = json.loads(raw)
+    except (OSError, ValueError):
+        return ""
+    err = data.get("error") if isinstance(data, dict) else None
+    msg = err.get("message") if isinstance(err, dict) else None
+    return msg.strip()[:220] if isinstance(msg, str) and msg.strip() else ""
+
+
 def _http(url: str, headers: dict, body: dict | None) -> dict:
     """Tek bir HTTPS isteği yapar; tüm ağ hatalarını Türkçe LLMError'a çevirir."""
     data = json.dumps(body).encode("utf-8") if body is not None else None
@@ -106,28 +127,37 @@ def _http(url: str, headers: dict, body: dict | None) -> dict:
         with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:  # noqa: S310 (sabit https adresleri)
             return json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
-        raise LLMError(_http_message(exc.code), retryable=exc.code in (500, 502, 503, 504)) from None
-    except (urllib.error.URLError, TimeoutError, OSError):
+        detail = _extract_error_detail(exc)
+        raise LLMError(_http_message(exc.code, detail), retryable=exc.code in (500, 502, 503, 504, 529)) from None
+    except TimeoutError:
+        raise LLMError(f"Sağlayıcı {TIMEOUT_SECONDS} sn içinde yanıt vermedi (zaman aşımı).", retryable=True) from None
+    except (urllib.error.URLError, OSError) as exc:
+        detail = getattr(exc, "reason", None) or str(exc)
+        extra = f" ({str(detail)[:100]})" if detail else ""
         raise LLMError("Sağlayıcıya ulaşılamadı. İnternet bağlantınızı kontrol edin; "
-                       "kayıtlı yanıt varsa onu kullanabilirsiniz.") from None
+                       f"kayıtlı yanıt varsa onu kullanabilirsiniz.{extra}") from None
     except ValueError:
         raise LLMError("Sağlayıcıdan beklenmeyen bir yanıt geldi.") from None
 
 
-def _http_message(code: int) -> str:
+def _http_message(code: int, detail: str = "") -> str:
     """HTTP durum kodunu kısa Türkçe açıklamaya çevirir."""
     table = {
         400: "İstek reddedildi (400). Model adı veya istek biçimi hatalı olabilir.",
         401: "API anahtarı geçersiz (401).",
         403: "Bu anahtarın bu model/işlem için izni yok (403). Anahtarı veya bölgeyi kontrol edin.",
         404: "Model bulunamadı (404). 'Modelleri listele' ile geçerli bir model adı seçin.",
-        429: "Kullanım sınırı doldu (429). Ücretsiz katmanda dakikada ~5, günde ~20 istek olabilir; "
+        429: "Kullanım sınırı doldu (429). İstek kotası geçici olarak dolmuş olabilir; "
              "biraz bekleyin ya da başka bir model/sağlayıcı seçin.",
     }
     if code in table:
-        return table[code]
+        return f"{table[code]} ({detail})" if detail and code == 400 else table[code]
     return f"Sağlayıcı şu an yoğun ya da hata veriyor ({code}). Otomatik yeniden denendi; biraz sonra tekrar deneyin." if code >= 500 \
         else f"Beklenmeyen HTTP hatası ({code})."
+
+
+def _anthropic_headers(key: str) -> dict[str, str]:
+    return {"x-api-key": key, "anthropic-version": ANTHROPIC_VERSION, "Content-Type": "application/json"}
 
 
 def list_models(settings: Settings, transport=_http) -> list[str]:
@@ -138,6 +168,9 @@ def list_models(settings: Settings, transport=_http) -> list[str]:
         data = transport(f"{spec['base']}/models?pageSize=200", {"x-goog-api-key": key}, None)
         names = [m["name"].removeprefix("models/") for m in data.get("models", [])
                  if "generateContent" in m.get("supportedGenerationMethods", [])]
+    elif spec["kind"] == "anthropic":
+        data = transport(f"{spec['base']}/models?limit=100", _anthropic_headers(key), None)
+        names = [m["id"] for m in data.get("data", []) if isinstance(m, dict) and m.get("id")]
     else:
         data = transport(f"{spec['base']}/models", {"Authorization": f"Bearer {key}"}, None)
         names = [m["id"] for m in data.get("data", [])]
@@ -152,30 +185,55 @@ def _require_key(settings: Settings) -> str:
     return key
 
 
-def _complete(settings: Settings, system: str, user: str, transport=_http) -> str:
-    """Sağlayıcıya tek bir istek gönderir, modelin düz metin yanıtını döndürür (JSON beklenir)."""
-    key = _require_key(settings)
-    spec = PROVIDERS[settings.provider]
-    model = settings.resolved_model()
-    if spec["kind"] == "gemini":
-        url = f"{spec['base']}/models/{model}:generateContent"
-        body = {
-            "systemInstruction": {"parts": [{"text": system}]},
-            "contents": [{"role": "user", "parts": [{"text": user}]}],
-            "generationConfig": {"temperature": 0.2, "responseMimeType": "application/json"},
-        }
-        data = transport(url, {"x-goog-api-key": key, "Content-Type": "application/json"}, body)
-        try:
-            parts = data["candidates"][0]["content"]["parts"]
-            return "".join(p.get("text", "") for p in parts)
-        except (KeyError, IndexError, TypeError):
-            reason = (data.get("promptFeedback") or {}).get("blockReason")
-            raise LLMError("Model yanıt üretmedi" + (f" (engellendi: {reason})." if reason else ".")) from None
+def _anthropic_text(data: dict) -> str:
+    if data.get("stop_reason") == "max_tokens":
+        raise LLMError("Model yanıtı uzunluk sınırında kesildi. Tekrar deneyin.")
+    blocks = data.get("content")
+    if not isinstance(blocks, list):
+        raise LLMError("Model yanıt üretmedi.")
+    text = "".join(b.get("text", "") for b in blocks if isinstance(b, dict) and b.get("type") == "text")
+    if not text:
+        raise LLMError("Model yanıt üretmedi.")
+    return text
+
+
+def _complete_gemini(spec: dict, model: str, key: str, prompt: tuple[str, str], transport) -> str:
+    system, user = prompt
+    url = f"{spec['base']}/models/{model}:generateContent"
+    body = {
+        "systemInstruction": {"parts": [{"text": system}]},
+        "contents": [{"role": "user", "parts": [{"text": user}]}],
+        "generationConfig": {"temperature": 0.2, "responseMimeType": "application/json"},
+    }
+    data = transport(url, {"x-goog-api-key": key, "Content-Type": "application/json"}, body)
+    try:
+        parts = data["candidates"][0]["content"]["parts"]
+        return "".join(p.get("text", "") for p in parts)
+    except (KeyError, IndexError, TypeError):
+        reason = (data.get("promptFeedback") or {}).get("blockReason")
+        raise LLMError("Model yanıt üretmedi" + (f" (engellendi: {reason})." if reason else ".")) from None
+
+
+def _complete_anthropic(spec: dict, model: str, key: str, prompt: tuple[str, str], transport) -> str:
+    system, user = prompt
+    url = f"{spec['base']}/messages"
+    body = {
+        "model": model,
+        "max_tokens": 16384,
+        "system": system,
+        "messages": [{"role": "user", "content": user}],
+    }
+    data = transport(url, _anthropic_headers(key), body)
+    return _anthropic_text(data)
+
+
+def _complete_openai(spec: dict, model: str, key: str, prompt: tuple[str, str], transport) -> str:
+    system, user = prompt
     url = f"{spec['base']}/chat/completions"
     body = {"model": model, "temperature": 0.2,
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}
     if spec.get("json_mode"):
-        body["response_format"] = {"type": "json_object"}  # modeli saf JSON döndürmeye zorlar
+        body["response_format"] = {"type": "json_object"}
     data = transport(url, {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}, body)
     try:
         return data["choices"][0]["message"]["content"] or ""
@@ -183,8 +241,21 @@ def _complete(settings: Settings, system: str, user: str, transport=_http) -> st
         raise LLMError("Model yanıt üretmedi.") from None
 
 
-def _complete_resilient(settings: Settings, system: str, user: str, transport=_http) -> tuple[str, str]:
-    """Geçici hatalarda yeniden dener, sonra yedek modellere geçer. (yanıt, gerçekte kullanılan model) döndürür."""
+def _complete(settings: Settings, system: str, user: str, transport=_http) -> str:
+    """Sağlayıcıya tek bir istek gönderir, modelin düz metin yanıtını döndürür (JSON beklenir)."""
+    key = _require_key(settings)
+    spec = PROVIDERS[settings.provider]
+    model = settings.resolved_model()
+    prompt = (system, user)
+    if spec["kind"] == "gemini":
+        return _complete_gemini(spec, model, key, prompt, transport)
+    if spec["kind"] == "anthropic":
+        return _complete_anthropic(spec, model, key, prompt, transport)
+    return _complete_openai(spec, model, key, prompt, transport)
+
+
+def _call_resilient(settings: Settings, call_fn) -> tuple:
+    """Geçici hatalarda yeniden dener, sonra yedek modellere geçer. (sonuç, kullanılan model) döndürür."""
     models = [settings.resolved_model()]
     models += [m for m in FALLBACK_MODELS.get(settings.provider, ()) if m not in models]
     first_error: LLMError | None = None
@@ -192,7 +263,7 @@ def _complete_resilient(settings: Settings, system: str, user: str, transport=_h
         trial = replace(settings, model=model)
         for attempt in range(len(RETRY_DELAYS) + 1):
             try:
-                return _complete(trial, system, user, transport), model
+                return call_fn(trial), model
             except LLMError as exc:
                 first_error = first_error or exc
                 if not exc.retryable:
@@ -204,21 +275,110 @@ def _complete_resilient(settings: Settings, system: str, user: str, transport=_h
     raise first_error
 
 
+def _complete_resilient(settings: Settings, system: str, user: str, transport=_http) -> tuple[str, str]:
+    return _call_resilient(settings, lambda trial: _complete(trial, system, user, transport))
+
+
+def _anthropic_post(settings: Settings, body: dict, transport) -> tuple[dict, str]:
+    key = _require_key(settings)
+    url = f"{PROVIDERS[settings.provider]['base']}/messages"
+    headers = _anthropic_headers(key)
+    return _call_resilient(settings, lambda trial: transport(url, headers, {**body, "model": trial.resolved_model()}))
+
+
+def _cached_prefix(system: str, tools: list[dict]) -> tuple[list[dict], list[dict]]:
+    sys_blocks = [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}]
+    tool_blocks = [dict(t) for t in tools]
+    if tool_blocks:
+        tool_blocks[-1] = {**tool_blocks[-1], "cache_control": {"type": "ephemeral"}}
+    return sys_blocks, tool_blocks
+
+
+def _add_usage(total: dict[str, int], chunk: dict | None) -> None:
+    if not isinstance(chunk, dict):
+        return
+    for key in total:
+        value = chunk.get(key)
+        if isinstance(value, int):
+            total[key] += value
+
+
+def _run_tool_uses(uses: list[dict], tool_executor, trace: list[dict], turn: int, final: bool) -> list[dict]:
+    results = []
+    for call in uses:
+        name = call.get("name", "")
+        args = call.get("input") if isinstance(call.get("input"), dict) else {}
+        is_error = False
+        try:
+            output = str(tool_executor(name, args))
+        except (ValueError, KeyError, TypeError, OSError) as exc:
+            output = f"Araç hatası: {exc}"
+            is_error = True
+        if final:
+            output += "\n[Son araç turu doldu. Başka araç çağırmadan elindeki bilgilerle hemen son JSON yanıtını ver.]"
+        trace.append({"turn": turn, "tool": name, "input": args, "error": is_error})
+        results.append({"type": "tool_result", "tool_use_id": call.get("id", ""), "content": output, "is_error": is_error})
+    return results
+
+
+def complete_with_tools(settings: Settings, prompt: tuple[str, str], tools: list[dict], tool_executor, *,
+                        max_turns: int = 6, transport=_http) -> dict:
+    """Anthropic Claude ile çok turlu tool-use konuşması yürütür; final metin ve izleme günlüğü döndürür."""
+    if PROVIDERS[settings.provider]["kind"] != "anthropic":
+        raise LLMError("Proje ajanı araç kullanımı yalnızca Anthropic Claude sağlayıcısı ile desteklenir.")
+    _require_key(settings)
+    system, user = prompt
+    sys_blocks, tool_blocks = _cached_prefix(system, tools)
+    messages: list[dict] = [{"role": "user", "content": user}]
+    trace: list[dict] = []
+    usage = {"input_tokens": 0, "output_tokens": 0, "cache_read_input_tokens": 0}
+    used_model = settings.resolved_model()
+    for turn in range(1, max(1, max_turns) + 1):
+        body = {"model": used_model, "max_tokens": 16384,
+                "system": sys_blocks, "tools": tool_blocks, "messages": messages}
+        data, used_model = _anthropic_post(replace(settings, model=used_model), body, transport)
+        _add_usage(usage, data.get("usage"))
+        blocks = data.get("content") or []
+        uses = [b for b in blocks if isinstance(b, dict) and b.get("type") == "tool_use"]
+        if not uses:
+            return {"text": _anthropic_text(data), "model": used_model, "trace": trace, "turns": turn, "usage": usage}
+        messages.append({"role": "assistant", "content": blocks})
+        results = _run_tool_uses(uses, tool_executor, trace, turn, turn == max_turns)
+        messages.append({"role": "user", "content": results})
+    body = {"model": used_model, "max_tokens": 16384,
+            "system": sys_blocks, "tools": tool_blocks, "messages": messages}
+    data, used_model = _anthropic_post(replace(settings, model=used_model), body, transport)
+    _add_usage(usage, data.get("usage"))
+    return {"text": _anthropic_text(data), "model": used_model, "trace": trace, "turns": max_turns + 1, "usage": usage}
+
+
+_NO_JSON = object()
+
+
+def _raw_decode_first(text: str):
+    decoder = json.JSONDecoder()
+    for idx, ch in enumerate(text):
+        if ch in "{[":
+            try:
+                return decoder.raw_decode(text, idx)[0]
+            except ValueError:
+                continue
+    return _NO_JSON
+
+
 def parse_json(text: str):
     """Model çıktısından JSON çıkarır (```json çitlerini ve çevresindeki metni tolere eder)."""
-    text = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL | re.IGNORECASE)  # akıl yürütme modelleri
+    text = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL | re.IGNORECASE)
     cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", text.strip(), flags=re.IGNORECASE)
-    candidates = [cleaned]
-    for opener, closer in (("{", "}"), ("[", "]")):
-        start, end = cleaned.find(opener), cleaned.rfind(closer)
-        if start != -1 and end > start:
-            candidates.append(cleaned[start:end + 1])
-    for candidate in candidates:
+    fenced = re.findall(r"```(?:json)?\s*([\s\S]*?)\s*```", text, flags=re.IGNORECASE)
+    for candidate in (*fenced, cleaned):
         try:
             return json.loads(candidate)
-        except ValueError as exc:
-            last_error = exc
-    raise LLMError("Modelin yanıtı JSON olarak okunamadı. Tekrar deneyin.") from last_error
+        except ValueError:
+            found = _raw_decode_first(candidate)
+            if found is not _NO_JSON:
+                return found
+    raise LLMError("Modelin yanıtı JSON olarak okunamadı. Tekrar deneyin.")
 
 
 # --------------------------------------------------------------------------- önbellek (kayıtlı yanıtlar)
@@ -452,7 +612,7 @@ def verify_fix(before: str, after: str, config: Config | None = None) -> dict:
         "Hepsi duruyor." if not missing else "Kaybolan: " + ", ".join(sorted(missing)))
 
     effect = impact(before, after, config)
-    resolved, introduced = effect["resolved"], effect["introduced"]
+    resolved = effect["resolved"]
     add("Bulgular azaldı", resolved > 0, f"{resolved} bulgu çözüldü." if resolved else "Hiçbir bulgu çözülmedi.")
     # Sıfır tolerans: düşük önemli bile olsa yeni bir bulgu doğuran düzeltme geçmez. Tek istisna "YZ göstergeleri"
     # (olasılıksal, skora girmez); onlar bulgu değil ipucudur ve ayrıca bilgi olarak yazılır.

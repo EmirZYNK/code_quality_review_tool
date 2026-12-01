@@ -28,7 +28,8 @@ class SelfAnalysisTests(unittest.TestCase):
                     lines = [stmt.lineno for stmt in body if isinstance(stmt, ast.stmt)]
                     self.assertEqual(len(lines), len(set(lines)), f"{path.name}: several statements on one line")
         for stale in ("formatter.py", "client.py", "transformer_legacy.py", "sandbox.py"):
-            self.assertEqual(list(ROOT.rglob(stale)), [])
+            hits = [p for p in ROOT.rglob(stale) if not {".venv", "venv", "env", "site-packages"} & set(p.parts)]
+            self.assertEqual(hits, [])
         self.assertFalse((ROOT / ".env").exists())
 
 

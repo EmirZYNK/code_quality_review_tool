@@ -1,4 +1,4 @@
-"""Dinamik analiz: önce/sonra kodunu çalıştırıp süre, bellek ve çıktı eşitliğini ölçer (bir ya da birkaç test girdisiyle).
+"""Dinamik analiz: önce/sonra kodunu çalıştırıp süre, bellek ve çıktı eşitliğini ölçer (tek dosya veya tüm proje).
 
 İki çalışma modu vardır:
   * "docker": izole kutu (ağ yok, salt-okunur dosya sistemi, yetkiler kapalı). Önerilen moddur.
@@ -23,7 +23,7 @@ import sys
 import tempfile
 import uuid
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 IMAGE = "python:3.12-alpine"
 
@@ -221,6 +221,222 @@ except Exception as exc:
     print(json.dumps({'ok': False, 'error': type(exc).__name__ + ': ' + str(exc)[:250]}))
 '''
 
+PROJECT_RUNNER = r'''
+import collections.abc, contextlib, copy, importlib, io, itertools, json, pathlib, statistics, sys, time, tracemalloc, unittest
+
+WORK = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else '/work')
+cfg = json.loads((WORK / 'config.json').read_text())
+ITER_LIMIT = 10000
+BASELINE_MODS = set(sys.modules)
+
+
+class Null:
+    def write(self, text):
+        return len(text)
+    def flush(self):
+        pass
+
+
+def reset_modules(roots):
+    for name in list(sys.modules):
+        if name not in BASELINE_MODS:
+            sys.modules.pop(name, None)
+    importlib.invalidate_caches()
+    sys.path[:] = [str(r) for r in roots] + [p for p in sys.path if not str(p).startswith(str(WORK))]
+
+
+def exec_roots(side):
+    base = WORK / side
+    roots = [base]
+    prefix = cfg.get('prefix') or ''
+    if prefix:
+        sub = base / prefix.rstrip('/')
+        if sub.is_dir():
+            roots.insert(0, sub)
+    return roots
+
+
+def run_unittest(side):
+    roots = exec_roots(side)
+    reset_modules(roots)
+    target = str(roots[0])
+    start = time.perf_counter_ns()
+    buf = io.StringIO()
+    loader = unittest.TestLoader()
+    suite = loader.discover(start_dir=target, top_level_dir=target)
+    if suite.countTestCases() == 0:
+        for sub in ('tests', 'test'):
+            sub_dir = pathlib.Path(target) / sub
+            if sub_dir.is_dir():
+                suite.addTests(loader.discover(start_dir=str(sub_dir), top_level_dir=str(sub_dir)))
+    if suite.countTestCases() == 0:
+        return None, {}
+    hit = {}
+    root_path = pathlib.Path(target).resolve()
+
+    def tracer(frame, event, arg):
+        if event == 'line':
+            try:
+                rel = pathlib.Path(frame.f_code.co_filename).resolve().relative_to(root_path).as_posix()
+            except ValueError:
+                rel = None
+            if rel is not None:
+                hit.setdefault(rel, set()).add(frame.f_lineno)
+        return tracer
+
+    with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+        sys.settrace(tracer)
+        try:
+            res = unittest.TextTestRunner(stream=buf, verbosity=1).run(suite)
+        finally:
+            sys.settrace(None)
+    elapsed_ms = (time.perf_counter_ns() - start) / 1e6
+    failed = {t.id() for t, _ in res.failures + res.errors}
+    info = {
+        'run': res.testsRun,
+        'failures': len(res.failures),
+        'errors': len(res.errors),
+        'passed': res.testsRun - len(failed),
+        'failed_ids': sorted(failed),
+        'ms': round(elapsed_ms, 2),
+        'output': buf.getvalue()[-800:],
+    }
+    cov = {k: len(v) for k, v in sorted(hit.items())}
+    return info, cov
+
+
+def materialize(value):
+    if isinstance(value, collections.abc.Iterator):
+        items = list(itertools.islice(value, ITER_LIMIT + 1))
+        return ('yineleyici', items[:ITER_LIMIT], len(items) > ITER_LIMIT)
+    return value
+
+
+def consume(value):
+    if isinstance(value, collections.abc.Iterator):
+        for _ in itertools.islice(value, ITER_LIMIT):
+            pass
+
+
+def call_case(case):
+    mod = importlib.import_module(case['module'])
+    fn = getattr(mod, case['function'])
+    args, kwargs = copy.deepcopy(case['args']), copy.deepcopy(case['kwargs'])
+    out, err = io.StringIO(), io.StringIO()
+    try:
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            status = ('ok', materialize(fn(*args, **kwargs)))
+    except Exception as exc:
+        status = ('error', type(exc).__name__, str(exc))
+    return {'status': status, 'out': out.getvalue(), 'err': err.getvalue(), 'args': args, 'kwargs': kwargs}
+
+
+def same_value(a, b):
+    try:
+        if a == b:
+            return True
+    except Exception:
+        pass
+    return repr(a) == repr(b)
+
+
+def measure_case(case):
+    mod = importlib.import_module(case['module'])
+    fn = getattr(mod, case['function'])
+    with contextlib.redirect_stdout(Null()), contextlib.redirect_stderr(Null()):
+        samples = []
+        for _ in range(cfg['repeats']):
+            a, kw = copy.deepcopy(case['args']), copy.deepcopy(case['kwargs'])
+            t0 = time.perf_counter_ns()
+            consume(fn(*a, **kw))
+            samples.append((time.perf_counter_ns() - t0) / 1e6)
+        peaks = []
+        for _ in range(cfg['memory_repeats']):
+            a, kw = copy.deepcopy(case['args']), copy.deepcopy(case['kwargs'])
+            tracemalloc.start()
+            try:
+                consume(fn(*a, **kw))
+                peaks.append(tracemalloc.get_traced_memory()[1])
+            finally:
+                tracemalloc.stop()
+    return {'median_ms': statistics.median(samples), 'median_peak_bytes': statistics.median(peaks)}
+
+
+def run_cases(cases):
+    reset_modules(exec_roots('before'))
+    before_res = [call_case(c) for c in cases]
+    reset_modules(exec_roots('after'))
+    after_res = [call_case(c) for c in cases]
+    rows = []
+    for case, a, b in zip(cases, before_res, after_res):
+        diffs = []
+        if not same_value(a['status'], b['status']):
+            diffs.append('dönüş değeri ya da hata')
+        if a['out'] != b['out']:
+            diffs.append('print çıktısı')
+        if not same_value((a['args'], a['kwargs']), (b['args'], b['kwargs'])):
+            diffs.append('girdi mutasyonu')
+        rows.append({'label': case['label'], 'function': case['module'] + '.' + case['function'],
+                     'same': not diffs, 'kind': a['status'][0], 'diff': diffs,
+                     'before_outcome': repr(a['status'])[:200], 'after_outcome': repr(b['status'])[:200]})
+    if any(not r['same'] for r in rows):
+        return False, True, rows, None, None
+    reset_modules(exec_roots('before'))
+    for row, case in zip(rows, cases):
+        row['timed'] = row['kind'] == 'ok'
+        if row['timed']:
+            row['before'] = measure_case(case)
+    reset_modules(exec_roots('after'))
+    for row, case in zip(rows, cases):
+        if row['timed']:
+            row['after'] = measure_case(case)
+    timed = [r for r in rows if r.get('timed')]
+    if not timed:
+        return True, False, rows, None, None
+    top = max(timed, key=lambda r: r['before']['median_ms'])
+    return True, False, rows, top['before'], top['after']
+
+
+try:
+    tests_b, cov_b = run_unittest('before') if cfg.get('run_tests') else (None, {})
+    tests_a, cov_a = run_unittest('after') if cfg.get('run_tests') else (None, {})
+    cases = cfg.get('cases') or []
+    if tests_b is None and not cases:
+        print(json.dumps({'ok': False, 'error': 'Projede çalıştırılacak test dosyası ya da test girdisi bulunamadı.'}))
+        raise SystemExit(0)
+    ok, behavior_changed = True, False
+    parts = []
+    error = None
+    if tests_b is not None and tests_a is not None:
+        regressions = sorted(set(tests_a['failed_ids']) - set(tests_b['failed_ids']))
+        if regressions:
+            ok, behavior_changed = False, True
+            error = 'Sonra sürümünde bozulan testler: ' + ', '.join(regressions[:5])
+        elif tests_a['failures'] + tests_a['errors'] > tests_b['failures'] + tests_b['errors']:
+            ok, behavior_changed = False, True
+            error = 'Sonra sürümünde başarısız test sayısı arttı.'
+        parts.append(f"Testler: Önce {tests_b['passed']}/{tests_b['run']} ({tests_b['ms']} ms) -> Sonra {tests_a['passed']}/{tests_a['run']} ({tests_a['ms']} ms)")
+    case_rows, b_m, a_m = [], None, None
+    if cases:
+        c_ok, c_changed, case_rows, b_m, a_m = run_cases(cases)
+        if not c_ok:
+            ok, behavior_changed = False, c_changed
+            bad = next(r for r in case_rows if not r['same'])
+            error = 'Senaryo çıktısı farklı (' + bad['function'] + ': ' + ', '.join(bad['diff']) + ')'
+        else:
+            parts.append(f"Senaryolar: {len(case_rows)}/{len(case_rows)} girdide davranış aynı")
+    print(json.dumps({
+        'ok': ok, 'behavior_changed': behavior_changed, 'error': error,
+        'has_tests': tests_b is not None, 'tests_before': tests_b, 'tests_after': tests_a,
+        'coverage': cov_a or cov_b, 'cases': case_rows, 'before': b_m, 'after': a_m,
+        'summary_text': ' · '.join(parts) if parts else 'Tamamlandı.',
+    }))
+except SystemExit:
+    raise
+except Exception as exc:
+    print(json.dumps({'ok': False, 'error': type(exc).__name__ + ': ' + str(exc)[:250]}))
+'''
+
 
 def find_docker() -> str | None:
     """docker komutunu bulur: önce PATH, sonra Docker Desktop'ın bilinen kurulum klasörleri.
@@ -323,13 +539,13 @@ def _normalize_cases(cases: list[dict]) -> list[dict]:
     return normalized
 
 
-def _docker_command(folder: Path, name: str) -> list[str]:
+def _docker_command(folder: Path, name: str, script: str = "runner.py") -> list[str]:
     return [find_docker() or "docker", "run", "--rm", "--name", name, "--network", "none", "--read-only",
             "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", "64",
             "--memory", "256m", "--cpus", "1", "--user", "65534:65534",
             "--mount", f"type=bind,src={folder},dst=/work,readonly",
             "--tmpfs", "/tmp:rw,noexec,nosuid,size=16m",
-            IMAGE, "python", "-I", "/work/runner.py"]
+            IMAGE, "python", "-I", f"/work/{script}"]
 
 
 def _limit_resources() -> None:  # pragma: no cover - yalnızca alt süreçte, POSIX'te çalışır
@@ -340,8 +556,8 @@ def _limit_resources() -> None:  # pragma: no cover - yalnızca alt süreçte, P
             resource.setrlimit(kind, (value, value))
 
 
-def _local_command(folder: Path) -> list[str]:
-    return [sys.executable, "-I", str(folder / "runner.py"), str(folder)]
+def _local_command(folder: Path, script: str = "runner.py") -> list[str]:
+    return [sys.executable, "-I", str(folder / script), str(folder)]
 
 
 def _parse_output(returncode: int, stdout: str, stderr: str, failure_label: str) -> dict:
@@ -465,4 +681,113 @@ def benchmark(before: str, after: str, function: str, args=None, kwargs=None,
     result = _execute(config, before, after, options)
     if result.get("ok"):
         result["mode"] = options.mode
+    return result
+
+
+# --------------------------------------------------------------------------- Çok dosyalı proje sandbox'ı
+
+def _safe_rel_path(path: str) -> PurePosixPath | None:
+    clean = path.replace("\\", "/")
+    if clean.startswith("./"):
+        clean = clean[2:]
+    pure = PurePosixPath(clean)
+    if not clean or pure.is_absolute() or ".." in pure.parts or not clean.endswith(".py"):
+        return None
+    return pure
+
+
+def _validate_project_cases(cases) -> str | None:
+    if cases is None:
+        return None
+    if not isinstance(cases, list) or len(cases) > MAX_CASES:
+        return f"Test girdisi listesi en fazla {MAX_CASES} kayıt içermelidir."
+    for case in cases:
+        if not isinstance(case, dict):
+            return "Her test girdisi bir JSON nesnesi olmalıdır."
+        mod, fn = case.get("module"), case.get("function")
+        valid_mod = isinstance(mod, str) and bool(mod) and all(p.isidentifier() for p in mod.split("."))
+        valid_fn = isinstance(fn, str) and fn.isidentifier() and not fn.startswith("_")
+        if not (valid_mod and valid_fn and isinstance(case.get("args"), list) and isinstance(case.get("kwargs"), dict)):
+            return "Proje test girdileri {label, module, function, args, kwargs} biçiminde olmalıdır."
+    return None
+
+
+def _precheck_project(before_files: dict[str, str], after_files: dict[str, str], cases,
+                      options: BenchmarkOptions) -> str | None:
+    if options.mode not in ("docker", "yerel"):
+        return "Geçersiz mod: 'docker' veya 'yerel' olmalı."
+    if options.mode == "docker" and not find_docker():
+        return "Docker komutu bulunamadı; Docker'ı açın veya 'yerel' yedek modu kullanın."
+    if not before_files or not after_files:
+        return "Ölçülecek proje dosyaları boş olamaz."
+    for label, group in (("Önce", before_files), ("Sonra", after_files)):
+        for path, source in group.items():
+            if _safe_rel_path(path) is None:
+                return f"Güvensiz dosya yolu ({label}): {path}"
+            try:
+                ast.parse(source)
+            except SyntaxError as exc:
+                return f"Sözdizimi hatası ({label} · {path}:{exc.lineno}): {exc.msg}"
+    return _validate_project_cases(cases)
+
+
+def _common_dir_prefix(paths: list[str]) -> str:
+    parts = [p.replace("\\", "/").split("/") for p in paths if "/" in p.replace("\\", "/")]
+    if len(parts) != len(paths) or not parts:
+        return ""
+    first = parts[0][0]
+    return f"{first}/" if all(p[0] == first for p in parts) else ""
+
+
+def _write_project_tree(root: Path, files: dict[str, str]) -> None:
+    root.mkdir(parents=True, exist_ok=True)
+    root.chmod(0o755)
+    for rel, content in files.items():
+        pure = _safe_rel_path(rel)
+        if pure is None:
+            continue
+        target = root.joinpath(*pure.parts)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        for parent in target.parents:
+            if parent == root:
+                break
+            parent.chmod(0o755)
+        target.write_text(content, encoding="utf-8")
+
+
+def _normalize_project_cases(cases: list[dict] | None) -> list[dict]:
+    if not cases:
+        return []
+    return [{"label": str(c.get("label") or f"senaryo {i}")[:40], "module": c["module"],
+             "function": c["function"], "args": c["args"], "kwargs": c["kwargs"]}
+            for i, c in enumerate(cases, 1)]
+
+
+def benchmark_project(before_files: dict[str, str], after_files: dict[str, str], *,
+                      cases: list[dict] | None = None, run_tests: bool = True,
+                      options: BenchmarkOptions = BenchmarkOptions()) -> dict:
+    """Tüm proje dosyalarını izole ortamda çalıştırır (unittest testleri ve/veya çok dosyalı senaryolar)."""
+    problem = _precheck_project(before_files, after_files, cases, options)
+    if problem:
+        return {"ok": False, "error": problem}
+    if options.mode == "docker":
+        problem = ensure_image(options.pull_timeout)
+        if problem:
+            return {"ok": False, "error": problem}
+    repeats = max(3, min(int(options.repeats), 40))
+    config = {"cases": _normalize_project_cases(cases), "run_tests": bool(run_tests),
+              "repeats": repeats, "memory_repeats": min(5, repeats),
+              "prefix": _common_dir_prefix(list(before_files))}
+    name = f"cqs-proj-{uuid.uuid4().hex[:12]}"
+    with tempfile.TemporaryDirectory(prefix="quality_proj_") as tmp:
+        folder = Path(tmp)
+        folder.chmod(0o755)
+        _write_project_tree(folder / "before", before_files)
+        _write_project_tree(folder / "after", after_files)
+        (folder / "config.json").write_text(json.dumps(config), encoding="utf-8")
+        (folder / "project_runner.py").write_text(PROJECT_RUNNER, encoding="utf-8")
+        result = (_run_container(_docker_command(folder, name, "project_runner.py"), name, options.timeout)
+                  if options.mode == "docker"
+                  else _run_local(_local_command(folder, "project_runner.py"), folder, options.timeout))
+    result["mode"] = options.mode
     return result
