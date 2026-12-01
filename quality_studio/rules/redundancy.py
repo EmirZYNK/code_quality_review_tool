@@ -72,7 +72,9 @@ def _import_bindings(tree: ast.Module, guarded: set[int]):
 
 
 def _unused_imports(ctx: Context) -> None:
-    used = {n.id for n in ast.walk(ctx.tree) if isinstance(n, ast.Name)}
+    used = {n.id for n in ast.walk(ctx.tree) if isinstance(n, ast.Name) and not isinstance(n.ctx, ast.Store)}
+    used |= {n.target.id for n in ast.walk(ctx.tree)
+             if isinstance(n, ast.AugAssign) and isinstance(n.target, ast.Name)}
     used |= _annotation_names(ctx.tree) | _exported_names(ctx.tree)
     for node, shown, bound in _import_bindings(ctx.tree, _guarded_by_import_error(ctx.tree)):
         if bound not in used:
@@ -113,12 +115,24 @@ def _unused_variables(ctx: Context) -> None:
         _unused_in_function(ctx, func)
 
 
+def _unpack_targets(target: ast.AST):
+    if isinstance(target, ast.Name):
+        yield target.id
+    elif isinstance(target, (ast.Tuple, ast.List)):
+        for item in target.elts:
+            yield from _unpack_targets(item)
+    elif isinstance(target, ast.Starred):
+        yield from _unpack_targets(target.value)
+
+
 def _stored_names(node: ast.AST):
     if isinstance(node, ast.Assign):
         for target in node.targets:
-            if isinstance(target, ast.Name):
-                yield target.id, node
+            for name in _unpack_targets(target):
+                yield name, node
     elif isinstance(node, ast.AnnAssign) and node.value is not None and isinstance(node.target, ast.Name):
+        yield node.target.id, node
+    elif isinstance(node, ast.NamedExpr):
         yield node.target.id, node
     elif isinstance(node, ast.ExceptHandler) and node.name:
         yield node.name, node

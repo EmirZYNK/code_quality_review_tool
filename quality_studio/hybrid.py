@@ -49,17 +49,42 @@ def top_level_functions(code: str) -> list[str]:
     return [n.name for n in tree.body if isinstance(n, ast.FunctionDef) and not n.name.startswith("_")]
 
 
+def _zero_arg_init(cls_node: ast.ClassDef) -> bool:
+    for item in cls_node.body:
+        if isinstance(item, ast.FunctionDef) and item.name == "__init__":
+            pos_count = len(item.args.posonlyargs) + len(item.args.args) - 1
+            req_pos = max(0, pos_count - len(item.args.defaults))
+            req_kw = any(d is None for d in item.args.kw_defaults)
+            return req_pos == 0 and not req_kw
+    return True
+
+
+def callable_targets(code: str) -> list[str]:
+    """Ölçülebilecek genel üst düzey fonksiyonlar ve parametresiz kuruculu sınıf metotları."""
+    try:
+        tree = ast.parse(code)
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return []
+    targets = [n.name for n in tree.body if isinstance(n, ast.FunctionDef) and not n.name.startswith("_")]
+    for node in tree.body:
+        if isinstance(node, ast.ClassDef) and not node.name.startswith("_") and _zero_arg_init(node):
+            for item in node.body:
+                if isinstance(item, ast.FunctionDef) and not item.name.startswith("_"):
+                    targets.append(f"{node.name}.{item.name}")
+    return targets
+
+
 def common_functions(before: str, after: str) -> list[str]:
-    """İki sürümde de bulunan genel üst düzey fonksiyonlar (Önce sürümündeki sırayla)."""
-    later = set(top_level_functions(after))
-    return [name for name in top_level_functions(before) if name in later]
+    """İki sürümde de bulunan ölçülebilir hedefler (Önce sürümündeki sırayla)."""
+    later = set(callable_targets(after))
+    return [name for name in callable_targets(before) if name in later]
 
 
 def measurability(before: str, after: str) -> dict:
     """Dinamik ölçüm yapılabilir mi? {"functions": [...], "reason": None | "neden ölçülemez"}."""
-    if not top_level_functions(before):
+    if not callable_targets(before):
         return {"functions": [], "reason": "ölçülemez, çünkü çağrılacak fonksiyon yok (kod düz bir script)."}
-    if not top_level_functions(after):
+    if not callable_targets(after):
         return {"functions": [], "reason": "Sonra sürümünde çağrılacak bir fonksiyon yok ya da kod geçerli değil."}
     common = common_functions(before, after)
     if not common:
@@ -218,7 +243,11 @@ def _prompt(code: str, items: list[dict]) -> str:
         "düzeltmek gerekmiyorsa 'kod' alanına kodu aynen yaz. Hız önemli: bulguyla doğrudan ilgili olmasa bile, "
         "çıktıyı BİREBİR (sıra ve tekrarlar dahil) koruyarak yapılabiliyorsa belirgin algoritmik verimsizlikleri "
         "(iç içe döngüyle arama, döngüde .count(), döngüde liste büyütme) en verimli yöntemle (set/dict/Counter, "
-        "comprehension) yaz. Düzeltmen yeni bir bulgu doğurmasın (ör. daha derin iç içe blok açma).\n"
+        "comprehension) yaz. Düzeltmen yeni bir bulgu doğurmasın (ör. daha derin iç içe blok açma). "
+        "Onayladığın TÜM bulguları (özellikle güvenlik SEC*, performans PERF*, stil CQ104/106) gerçekten düzelt; "
+        "yalnızca docstring ekleyip bırakma.\n"
+        "Koda kesinlikle yeni \"\"\"...\"\"\" docstring veya yorum satırı (# ...) EKLEME; CQ103 bulgusu için "
+        "koda dokunma (yalnızca aciklamalar içinde değerlendir).\n"
         "4) Düzeltmenin davranışını sınamak için test girdileri üret. 'fonksiyon': en çok test edeceğin üst düzey genel "
         "fonksiyonun adı (uygun fonksiyon yoksa null). 'test_girdileri': en fazla 16 kayıt. DEĞİŞTİRDİĞİN HER genel "
         "üst düzey fonksiyon için, kaydın 'fonksiyon' alanına o fonksiyonun adını yazarak en az 2 girdi ver (bir sınır "
@@ -293,7 +322,8 @@ def _clean_fix(raw: dict, code: str, config: Config | None) -> dict:
     fixed_text = raw.get("kod")
     if not isinstance(fixed_text, str) or not fixed_text.strip():
         return {"kod": None, "degisiklikler": [], "dogrulama": None}
-    fixed = llm.strip_code_fence(fixed_text) + "\n"
+    raw_fixed = llm.strip_code_fence(fixed_text) + "\n"
+    fixed = raw_fixed if raw_fixed.strip() == code.strip() else llm.strip_new_docstrings(code, raw_fixed)
     changes = [str(c)[:200] for c in raw.get("degisiklikler", []) if isinstance(c, str)][:8]
     return {"kod": fixed, "degisiklikler": changes, "dogrulama": llm.verify_fix(code, fixed, config)}
 
@@ -582,6 +612,7 @@ def _refine_prompt(code: str, previous: str, items: list[dict], feedback: list[s
         "çıktıyı değiştirir) onu OLDUĞU GİBİ BIRAK ve nedenini 'degisiklikler' içinde söyle; diğer bulguları gider. "
         "Hız hedefi: çözüm Önce sürümünden belirgin biçimde hızlı olmalı; iç içe döngüleri azaltmak için "
         "set/dict/Counter kullan ve yeni iç içe blok açma.\n"
+        "Koda kesinlikle yeni \"\"\"...\"\"\" docstring veya yorum satırı (# ...) EKLEME.\n"
         'JSON biçimi: {"kod": "tam düzeltilmiş kod", "degisiklikler": ["kısa Türkçe madde"]}\n\n'
         f"ORİJİNAL BULGULAR:\n{json.dumps(items, ensure_ascii=False)}\n\n"
         f"DOĞRULAMANIN BULDUĞU SORUNLAR:\n{json.dumps(feedback, ensure_ascii=False)}\n\n"
@@ -799,7 +830,8 @@ def after_findings_of(after: str, config: Config | None = None) -> list[dict] | 
 
 
 def hybrid_report(code: str, after: str | None, cards: list[dict], check: dict | None, dyn: dict | None,
-                  meta: dict | None = None, extras: list[dict] | None = None, nonblank_lines: int | None = None) -> dict:
+                  meta: dict | None = None, extras: list[dict] | None = None,
+                  nonblank_lines: int | None = None, *, allow_behavior_change: bool = False) -> dict:
     """Üç katmanın sonucunu tek JSON'da toplar (teknik rapor ve sunum için)."""
     nonblank = nonblank_lines if nonblank_lines is not None else sum(bool(x.strip()) for x in code.splitlines())
     llm_ran = any(c["note"] for c in cards) or bool(extras)
@@ -810,7 +842,7 @@ def hybrid_report(code: str, after: str | None, cards: list[dict], check: dict |
         "after": after,
         "static_verification": check,
         "dynamic": (dyn or {}).get("result") if dyn and not dyn.get("reason") else dyn,
-        "verdict": overall_verdict(check, dyn, sources=(code, after) if after else None,
+        "verdict": overall_verdict(check, dyn, allow_behavior_change, sources=(code, after) if after else None,
                                    perf_functions=performance_functions(code, [c["finding"] for c in cards])),
         "llm_review": {"ran": llm_ran, "summary": verdict_summary(cards, nonblank) if cards else None,
                        "extra_issues": extras or []},

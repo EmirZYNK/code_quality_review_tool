@@ -93,6 +93,9 @@ RULES: dict[str, RuleMeta] = dict(
         _meta("CQ202", "Susturulmuş istisna", "Reliability", "medium", "high",
               "Hatalar görünmez kalır ve sonraki sonuçları bozabilir.",
               "Hatayı işleyin veya kaydedin ya da yukarı doğru iletin.", "CWE-390"),
+        _meta("CQ203", "with bloğu olmadan open()", "Reliability", "medium", "high",
+              "Hata durumunda dosya tanıtıcısı açık kalabilir (kaynak sızıntısı).",
+              "with open(...) as dosya: bağlam yöneticisini kullanın.", "CWE-404"),
         # --- Performans ---------------------------------------------------
         _meta("PERF101", "İç içe döngüler", "Performance", "low", "low",
               "İş, döngü sayılarının çarpımı kadar büyür; gerçek maliyet veri boyutuna bağlıdır.",

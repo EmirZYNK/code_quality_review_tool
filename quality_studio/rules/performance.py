@@ -57,13 +57,21 @@ def loop_depth(node: ast.AST, limit: int, bound: frozenset[str] = frozenset()) -
     return own + max((loop_depth(c, limit, inner_bound) for c in children), default=0)
 
 
+def _len_target(node: ast.AST) -> ast.AST | None:
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "len" and len(node.args) == 1:
+        return node.args[0]
+    if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Add, ast.Sub)):
+        return _len_target(node.left) or _len_target(node.right)
+    return None
+
+
 def _iteration_key(iterable: ast.AST) -> str:
-    """Normalise 'range(len(x))' to the dump of x so it matches iteration over x."""
-    if (isinstance(iterable, ast.Call) and isinstance(iterable.func, ast.Name) and iterable.func.id == "range"
-            and len(iterable.args) == 1 and isinstance(iterable.args[0], ast.Call)
-            and isinstance(iterable.args[0].func, ast.Name) and iterable.args[0].func.id == "len"
-            and len(iterable.args[0].args) == 1):
-        return ast.dump(iterable.args[0].args[0])
+    """Normalise 'range(len(x))' and 'range(..., len(x) - 1)' to the dump of x."""
+    if isinstance(iterable, ast.Call) and isinstance(iterable.func, ast.Name) and iterable.func.id == "range":
+        for arg in iterable.args[:2]:
+            target = _len_target(arg)
+            if target is not None:
+                return ast.dump(target)
     return ast.dump(iterable)
 
 

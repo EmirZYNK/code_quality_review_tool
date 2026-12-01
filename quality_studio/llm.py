@@ -8,7 +8,7 @@ Temel ilke: LLM'in söylediği hiçbir şey doğrudan güvenilmez, her çıktı 
     ve yeni bulgu eklenmemelidir. Çıktı eşitliği ve hız için Dinamik Analiz sekmesi kullanılır.
 
 Güvenlik notları:
-  * API anahtarı yalnızca bellekte (oturumda) tutulur; önbelleğe, rapora veya günlüğe yazılmaz.
+  * API anahtarı yalnızca bellekte (oturumda) veya yerel `llm_api_key.txt` içinde tutulur; önbelleğe veya rapora yazılmaz.
   * Anahtar URL'ye değil HTTP başlığına konur, hata mesajlarına sızmaz.
   * Analiz edilen kod modele "veri" olarak verilir; içindeki talimatlara uyulmaz (ve çıktı yine doğrulanır).
   * Hiçbir kod çalıştırılmaz; yalnızca metin gönderilir ve alınır.
@@ -28,8 +28,15 @@ from pathlib import Path
 
 from .config import Config
 from .impact import impact
+from .project_graph import compare_contracts
 
 PROVIDERS = {
+    "Anthropic Claude": {
+        "kind": "anthropic",
+        "base": "https://api.anthropic.com/v1",
+        "default_model": "claude-haiku-5-5",
+        "env": "ANTHROPIC_API_KEY",
+    },
     "Google Gemini": {
         "kind": "gemini",
         "base": "https://generativelanguage.googleapis.com/v1beta",
@@ -51,6 +58,8 @@ PROVIDERS = {
     },
 }
 
+API_KEY_FILE = Path("llm_api_key.txt")
+ANTHROPIC_VERSION = "2023-06-01"
 CACHE_DIR = Path(os.environ.get("QS_LLM_CACHE", ".llm_cache"))
 MAX_FINDINGS_PER_CALL = 12
 
@@ -66,8 +75,6 @@ BEHAVIOR_RULE = (
 MAX_CODE_CHARS = 20_000
 TIMEOUT_SECONDS = 60
 
-
-# Sağlayıcı geçici olarak yoğunsa (5xx) önce aynı modeli kısa beklemelerle yeniden dener, olmazsa yedek modellere geçer.
 RETRY_DELAYS = (2, 4)
 FALLBACK_MODELS = {"Google Gemini": ("gemini-2.5-flash", "gemini-2.5-flash-lite")}
 _sleep = time.sleep
@@ -81,9 +88,23 @@ class LLMError(Exception):
         self.retryable = retryable
 
 
+def read_key_file(path: Path | None = None) -> str:
+    """Proje kökündeki llm_api_key.txt dosyasından ilk boş/yorum olmayan satırı okur."""
+    target = API_KEY_FILE if path is None else path
+    try:
+        content = target.read_text(encoding="utf-8-sig")
+    except OSError:
+        return ""
+    for line in content.splitlines():
+        cleaned = line.strip().strip('"').strip("'")
+        if cleaned and not cleaned.startswith("#"):
+            return cleaned
+    return ""
+
+
 @dataclass
 class Settings:
-    provider: str = "Google Gemini"
+    provider: str = "Anthropic Claude"
     model: str = ""
     api_key: str = field(default="", repr=False)  # repr'de görünmez
 
@@ -92,8 +113,20 @@ class Settings:
         return self.model.strip() or PROVIDERS[self.provider]["default_model"]
 
     def resolved_key(self) -> str:
-        """Girilen anahtar, boşsa ortam değişkeni."""
-        return self.api_key.strip() or os.environ.get(PROVIDERS[self.provider]["env"], "")
+        """Önce elle girilen, yoksa ortam değişkeni, yoksa llm_api_key.txt."""
+        env_name = PROVIDERS[self.provider]["env"]
+        return self.api_key.strip() or os.environ.get(env_name, "").strip() or read_key_file()
+
+    def key_source(self) -> str:
+        """Anahtarın nereden geldiğini Türkçe döndürür."""
+        if self.api_key.strip():
+            return "arayüzden girildi"
+        env_name = PROVIDERS[self.provider]["env"]
+        if os.environ.get(env_name, "").strip():
+            return f"ortam değişkeni ({env_name})"
+        if read_key_file():
+            return str(API_KEY_FILE)
+        return "yok"
 
 
 # --------------------------------------------------------------------------- ağ katmanı
@@ -103,10 +136,11 @@ def _http(url: str, headers: dict, body: dict | None) -> dict:
     data = json.dumps(body).encode("utf-8") if body is not None else None
     request = urllib.request.Request(url, data=data, headers=headers, method="POST" if body is not None else "GET")
     try:
-        with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:  # noqa: S310 (sabit https adresleri)
+        with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:  # noqa: S310
             return json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
-        raise LLMError(_http_message(exc.code), retryable=exc.code in (500, 502, 503, 504)) from None
+        detail = _extract_error_detail(exc)
+        raise LLMError(_http_message(exc.code, detail), retryable=exc.code in (500, 502, 503, 504, 529)) from None
     except (urllib.error.URLError, TimeoutError, OSError):
         raise LLMError("Sağlayıcıya ulaşılamadı. İnternet bağlantınızı kontrol edin; "
                        "kayıtlı yanıt varsa onu kullanabilirsiniz.") from None
@@ -114,20 +148,32 @@ def _http(url: str, headers: dict, body: dict | None) -> dict:
         raise LLMError("Sağlayıcıdan beklenmeyen bir yanıt geldi.") from None
 
 
-def _http_message(code: int) -> str:
+def _extract_error_detail(exc: urllib.error.HTTPError) -> str:
+    try:
+        raw = exc.read().decode("utf-8", errors="ignore")
+        data = json.loads(raw)
+        err = data.get("error") if isinstance(data, dict) else None
+        msg = err.get("message") if isinstance(err, dict) else None
+        return str(msg)[:180] if msg else ""
+    except (OSError, ValueError, TypeError):
+        return ""
+
+
+def _http_message(code: int, detail: str = "") -> str:
     """HTTP durum kodunu kısa Türkçe açıklamaya çevirir."""
     table = {
         400: "İstek reddedildi (400). Model adı veya istek biçimi hatalı olabilir.",
         401: "API anahtarı geçersiz (401).",
         403: "Bu anahtarın bu model/işlem için izni yok (403). Anahtarı veya bölgeyi kontrol edin.",
         404: "Model bulunamadı (404). 'Modelleri listele' ile geçerli bir model adı seçin.",
-        429: "Kullanım sınırı doldu (429). Ücretsiz katmanda dakikada ~5, günde ~20 istek olabilir; "
-             "biraz bekleyin ya da başka bir model/sağlayıcı seçin.",
+        429: "Kullanım sınırı doldu (429). Dakikalık/günlük kota aşılmış olabilir; biraz bekleyin.",
     }
     if code in table:
-        return table[code]
-    return f"Sağlayıcı şu an yoğun ya da hata veriyor ({code}). Otomatik yeniden denendi; biraz sonra tekrar deneyin." if code >= 500 \
-        else f"Beklenmeyen HTTP hatası ({code})."
+        return f"{table[code]} Detay: {detail}" if detail and code in (400, 403, 404) else table[code]
+    if code >= 500:
+        return (f"Sağlayıcı şu an yoğun ya da hata veriyor ({code}). "
+                "Otomatik yeniden denendi; biraz sonra tekrar deneyin.")
+    return f"Beklenmeyen HTTP hatası ({code})."
 
 
 def list_models(settings: Settings, transport=_http) -> list[str]:
@@ -138,6 +184,10 @@ def list_models(settings: Settings, transport=_http) -> list[str]:
         data = transport(f"{spec['base']}/models?pageSize=200", {"x-goog-api-key": key}, None)
         names = [m["name"].removeprefix("models/") for m in data.get("models", [])
                  if "generateContent" in m.get("supportedGenerationMethods", [])]
+    elif spec["kind"] == "anthropic":
+        headers = {"x-api-key": key, "anthropic-version": ANTHROPIC_VERSION}
+        data = transport(f"{spec['base']}/models", headers, None)
+        names = [m["id"] for m in data.get("data", [])]
     else:
         data = transport(f"{spec['base']}/models", {"Authorization": f"Bearer {key}"}, None)
         names = [m["id"] for m in data.get("data", [])]
@@ -148,8 +198,57 @@ def _require_key(settings: Settings) -> str:
     """Anahtarı döndürür; yoksa Türkçe hata fırlatır."""
     key = settings.resolved_key()
     if not key:
-        raise LLMError("API anahtarı girilmedi.")
+        raise LLMError("API anahtarı girilmedi (llm_api_key.txt dosyası da bulunamadı veya boş).")
     return key
+
+
+def _complete_gemini(spec: dict, model: str, key: str, system: str, user: str, transport) -> str:
+    url = f"{spec['base']}/models/{model}:generateContent"
+    body = {
+        "systemInstruction": {"parts": [{"text": system}]},
+        "contents": [{"role": "user", "parts": [{"text": user}]}],
+        "generationConfig": {"temperature": 0.2, "responseMimeType": "application/json"},
+    }
+    data = transport(url, {"x-goog-api-key": key, "Content-Type": "application/json"}, body)
+    try:
+        parts = data["candidates"][0]["content"]["parts"]
+        return "".join(p.get("text", "") for p in parts)
+    except (KeyError, IndexError, TypeError):
+        reason = (data.get("promptFeedback") or {}).get("blockReason")
+        raise LLMError("Model yanıt üretmedi" + (f" (engellendi: {reason})." if reason else ".")) from None
+
+
+def _complete_anthropic(spec: dict, model: str, key: str, system: str, user: str, transport) -> str:
+    url = f"{spec['base']}/messages"
+    headers = {"x-api-key": key, "anthropic-version": ANTHROPIC_VERSION, "Content-Type": "application/json"}
+    body = {
+        "model": model,
+        "max_tokens": 16384,
+        "system": system,
+        "messages": [{"role": "user", "content": user}],
+    }
+    data = transport(url, headers, body)
+    if data.get("stop_reason") == "refusal":
+        raise LLMError("Model güvenlik politikası nedeniyle yanıt vermeyi reddetti.")
+    blocks = data.get("content") if isinstance(data, dict) else None
+    if isinstance(blocks, list):
+        text = "".join(b.get("text", "") for b in blocks if isinstance(b, dict) and b.get("type") == "text")
+        if text:
+            return text
+    raise LLMError("Model yanıt üretmedi.")
+
+
+def _complete_openai(spec: dict, model: str, key: str, system: str, user: str, transport) -> str:
+    url = f"{spec['base']}/chat/completions"
+    body = {"model": model, "temperature": 0.2,
+            "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}
+    if spec.get("json_mode"):
+        body["response_format"] = {"type": "json_object"}
+    data = transport(url, {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}, body)
+    try:
+        return data["choices"][0]["message"]["content"] or ""
+    except (KeyError, IndexError, TypeError):
+        raise LLMError("Model yanıt üretmedi.") from None
 
 
 def _complete(settings: Settings, system: str, user: str, transport=_http) -> str:
@@ -157,30 +256,8 @@ def _complete(settings: Settings, system: str, user: str, transport=_http) -> st
     key = _require_key(settings)
     spec = PROVIDERS[settings.provider]
     model = settings.resolved_model()
-    if spec["kind"] == "gemini":
-        url = f"{spec['base']}/models/{model}:generateContent"
-        body = {
-            "systemInstruction": {"parts": [{"text": system}]},
-            "contents": [{"role": "user", "parts": [{"text": user}]}],
-            "generationConfig": {"temperature": 0.2, "responseMimeType": "application/json"},
-        }
-        data = transport(url, {"x-goog-api-key": key, "Content-Type": "application/json"}, body)
-        try:
-            parts = data["candidates"][0]["content"]["parts"]
-            return "".join(p.get("text", "") for p in parts)
-        except (KeyError, IndexError, TypeError):
-            reason = (data.get("promptFeedback") or {}).get("blockReason")
-            raise LLMError("Model yanıt üretmedi" + (f" (engellendi: {reason})." if reason else ".")) from None
-    url = f"{spec['base']}/chat/completions"
-    body = {"model": model, "temperature": 0.2,
-            "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}
-    if spec.get("json_mode"):
-        body["response_format"] = {"type": "json_object"}  # modeli saf JSON döndürmeye zorlar
-    data = transport(url, {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}, body)
-    try:
-        return data["choices"][0]["message"]["content"] or ""
-    except (KeyError, IndexError, TypeError):
-        raise LLMError("Model yanıt üretmedi.") from None
+    runners = {"gemini": _complete_gemini, "anthropic": _complete_anthropic, "openai": _complete_openai}
+    return runners[spec["kind"]](spec, model, key, system, user, transport)
 
 
 def _complete_resilient(settings: Settings, system: str, user: str, transport=_http) -> tuple[str, str]:
@@ -200,13 +277,13 @@ def _complete_resilient(settings: Settings, system: str, user: str, transport=_h
                 if attempt < len(RETRY_DELAYS):
                     _sleep(RETRY_DELAYS[attempt])
         if index == 0 and first_error is not None and not first_error.retryable:
-            raise first_error  # anahtar/model/biçim hatası: yedek modele geçmek işe yaramaz
+            raise first_error
     raise first_error
 
 
 def parse_json(text: str):
     """Model çıktısından JSON çıkarır (```json çitlerini ve çevresindeki metni tolere eder)."""
-    text = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL | re.IGNORECASE)  # akıl yürütme modelleri
+    text = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL | re.IGNORECASE)
     cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", text.strip(), flags=re.IGNORECASE)
     candidates = [cleaned]
     for opener, closer in (("{", "}"), ("[", "]")):
@@ -291,9 +368,9 @@ def _numbered(code: str) -> str:
 
 
 def _check_size(code: str) -> None:
-    """Ücretsiz kotayı korumak için çok büyük kodu reddeder."""
+    """Kotayı korumak için çok büyük kodu reddeder."""
     if len(code) > MAX_CODE_CHARS:
-        raise LLMError(f"LLM'e en fazla {MAX_CODE_CHARS} karakter kod gönderilebilir (ücretsiz kota koruması).")
+        raise LLMError(f"LLM'e en fazla {MAX_CODE_CHARS} karakter kod gönderilebilir (kota koruması).")
 
 
 # --------------------------------------------------------------------------- görev 1: bulgu açıklaması
@@ -325,7 +402,7 @@ def explain_findings(code: str, findings: list[dict], settings: Settings, *, liv
             if pair in valid and isinstance(r.get("neden"), str) and isinstance(r.get("duzeltme"), str):
                 out[f"{pair[0]}:{pair[1]}"] = {"neden": r["neden"].strip()[:400], "duzeltme": r["duzeltme"].strip()[:400]}
             else:
-                rejected += 1  # modelin uydurduğu ya da biçimi bozuk kayıt
+                rejected += 1
         return {"aciklamalar": out, "reddedilen": rejected}
 
     return _run_task(settings, "explain", (_SYSTEM, user), validate, live=live, transport=transport)
@@ -341,12 +418,7 @@ def _squash(text: str) -> str:
 
 
 def _locate_quote(quote: str, lines: list[str], line: int, relocate: bool) -> int | None:
-    """Alıntının gerçekten koddaki yerini bulur; bulunamazsa None (model uydurmuştur).
-
-    Önce modelin verdiği satırın çevresine bakılır. `relocate=True` iken (satır numarasız kod gönderen hibrit
-    istem) alıntı kodun başka bir satırında aynen geçiyorsa satır numarası ona düzeltilir: alıntı gerçek koddan
-    geldiği için uydurma sayılmaz, yalnızca modelin satır sayma hatası giderilir.
-    """
+    """Alıntının gerçekten koddaki yerini bulur; bulunamazsa None (model uydurmuştur)."""
     squashed = _squash(quote)
     window = "\n".join(lines[max(0, line - 2):line + 1]) if 1 <= line <= len(lines) else ""
     if squashed and squashed in _squash(window):
@@ -380,13 +452,7 @@ def _lines_to_rules(findings: list[dict]) -> dict[int, set[tuple[str, str]]]:
 
 
 def clean_candidates(records, code: str, findings: list[dict], *, relocate: bool = False) -> tuple[list[dict], int]:
-    """Modelin 'kaçırılan sorun' kayıtlarını koda karşı doğrular. (kabul edilenler, atılan sayısı) döndürür.
-
-    Satır numarası ve alıntı gerçek koda uymayan kayıt atılır. Kabul edilen kayıt, o satırı kapsayan AST bulgularından
-    biri AYNI kategoriden ise 'ast_overlap' (AST ile örtüşüyor), değilse 'unverified' (doğrulanmadı) etiketi alır.
-    Kategori şartı, fonksiyon boyunca uzanan alakasız bir bulgunun (ör. docstring yok) gerçek bir kaçırılan sorunu
-    'örtüşüyor' göstermesini engeller.
-    """
+    """Modelin 'kaçırılan sorun' kayıtlarını koda karşı doğrular. (kabul edilenler, atılan sayısı) döndürür."""
     lines, by_line = code.splitlines(), _lines_to_rules(findings)
     out, rejected = [], 0
     for r in records if isinstance(records, list) else []:
@@ -430,11 +496,12 @@ def suggest_candidates(code: str, findings: list[dict], settings: Settings, *, l
 # --------------------------------------------------------------------------- görev 3: düzeltme önerisi
 
 def _function_names(code: str) -> set[str]:
-    return {n.name for n in ast.walk(ast.parse(code)) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))}
+    return {n.name for n in ast.walk(ast.parse(code))
+            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))}
 
 
 def verify_fix(before: str, after: str, config: Config | None = None) -> dict:
-    """Önerilen düzeltmeyi statik olarak doğrular. Çalıştırma gerektiren kontroller Dinamik Analiz'e bırakılır."""
+    """Önerilen düzeltmeyi statik ve sözleşme kurallarıyla doğrular."""
     checks: list[dict] = []
 
     def add(name: str, ok: bool, detail: str) -> None:
@@ -451,11 +518,13 @@ def verify_fix(before: str, after: str, config: Config | None = None) -> dict:
     add("Fonksiyon/sınıf adları korundu", not missing,
         "Hepsi duruyor." if not missing else "Kaybolan: " + ", ".join(sorted(missing)))
 
+    contract_issues = compare_contracts(before, after)
+    add("Arayüz sözleşmesi ve imzalar korundu", not contract_issues,
+        "Genel imzalar ve metotlar uyumlu." if not contract_issues else "; ".join(contract_issues[:4]))
+
     effect = impact(before, after, config)
-    resolved, introduced = effect["resolved"], effect["introduced"]
+    resolved = effect["resolved"]
     add("Bulgular azaldı", resolved > 0, f"{resolved} bulgu çözüldü." if resolved else "Hiçbir bulgu çözülmedi.")
-    # Sıfır tolerans: düşük önemli bile olsa yeni bir bulgu doğuran düzeltme geçmez. Tek istisna "YZ göstergeleri"
-    # (olasılıksal, skora girmez); onlar bulgu değil ipucudur ve ayrıca bilgi olarak yazılır.
     blocking = [r for r in effect["introduced_rules"] if r["category"] != "AI Pattern"]
     hints = [r for r in effect["introduced_rules"] if r["category"] == "AI Pattern"]
     if blocking:
@@ -473,18 +542,89 @@ def strip_code_fence(text: str) -> str:
     return re.sub(r"^```(?:python)?\s*|\s*```$", "", text.strip())
 
 
+def _doc_stmt(node: ast.AST) -> ast.Expr | None:
+    body = getattr(node, "body", None)
+    if not body:
+        return None
+    first = body[0]
+    if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant) and isinstance(first.value.value, str):
+        return first
+    return None
+
+
+def _doc_map(tree: ast.AST) -> dict[tuple[str, ...], tuple[ast.AST, ast.Expr]]:
+    docs: dict[tuple[str, ...], tuple[ast.AST, ast.Expr]] = {}
+
+    def walk(node: ast.AST, path: tuple[str, ...]) -> None:
+        if isinstance(node, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            doc = _doc_stmt(node)
+            if doc is not None:
+                docs[path] = (node, doc)
+        for child in ast.iter_child_nodes(node):
+            next_path = (*path, f"{type(child).__name__}:{child.name}") if isinstance(
+                child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+            ) else path
+            walk(child, next_path)
+
+    walk(tree, ("Module",))
+    return docs
+
+
+def _doc_removal(scope: ast.AST, stmt: ast.Expr) -> tuple[int, int, str | None] | None:
+    body = getattr(scope, "body", [])
+    end = stmt.end_lineno or stmt.lineno
+    if not isinstance(scope, ast.Module) and stmt.lineno <= scope.lineno:
+        return None
+    if len(body) == 1 and not isinstance(scope, ast.Module):
+        return (stmt.lineno, end, " " * stmt.col_offset + "pass\n")
+    if len(body) == 1 or body[1].lineno > end:
+        return (stmt.lineno, end, None)
+    return None
+
+
+def _apply_removals(after: str, removals: list[tuple[int, int, str | None]]) -> str:
+    lines = after.splitlines(keepends=True)
+    for start, end, replacement in sorted(removals, reverse=True):
+        has_blank = replacement is None and end < len(lines) and not lines[end].strip()
+        stop = end + 1 if has_blank else end
+        lines[start - 1:stop] = [replacement] if replacement is not None else []
+    cleaned = "".join(lines)
+    try:
+        ast.parse(cleaned)
+        return cleaned
+    except SyntaxError:
+        return after
+
+
+def strip_new_docstrings(before: str, after: str) -> str:
+    """Önce sürümünde olmayan, sonradan eklenmiş modül/sınıf/fonksiyon docstring satırlarını temizler."""
+    try:
+        old_tree, new_tree = ast.parse(before), ast.parse(after)
+    except SyntaxError:
+        return after
+    old_docs = set(_doc_map(old_tree))
+    removals = []
+    for path, (scope, stmt) in _doc_map(new_tree).items():
+        if path not in old_docs:
+            item = _doc_removal(scope, stmt)
+            if item is not None:
+                removals.append(item)
+    return _apply_removals(after, removals) if removals else after
+
+
 def propose_fix(code: str, findings: list[dict], settings: Settings, *, live: bool = True,
                 transport=_http, config: Config | None = None) -> Outcome:
     """LLM'den düzeltilmiş kod ister; statik doğrulamadan geçmeyen öneri 'reddedildi' etiketi alır."""
     _check_size(code)
-    chosen = [f for f in findings if f["category"] != "AI Pattern"][:MAX_FINDINGS_PER_CALL]
+    chosen = [f for f in findings if f["category"] != "AI Pattern" and f["rule"] != "CQ103"][:MAX_FINDINGS_PER_CALL]
     if not chosen:
         raise LLMError("Düzeltilecek bulgu yok.")
     items = [{"rule": f["rule"], "line": f["line"], "message": f["message"]} for f in chosen]
     user = (
         BEHAVIOR_RULE +
         "Aşağıdaki Python kodunu, listelenen bulguları giderecek şekilde düzelt. Kurallar: davranışı koru, "
-        "fonksiyon adlarını ve imzalarını değiştirme, gereksiz yeniden yazma yapma, yeni bağımlılık ekleme.\n"
+        "fonksiyon adlarını ve imzalarını değiştirme, gereksiz yeniden yazma yapma, yeni bağımlılık ekleme. "
+        "Koda kesinlikle yeni \"\"\"...\"\"\" docstring veya yorum satırı (# ...) EKLEME.\n"
         'JSON biçimi: {"kod": "tam düzeltilmiş kod", "degisiklikler": ["kısa Türkçe madde", "..."]}\n\n'
         f"BULGULAR:\n{json.dumps(items, ensure_ascii=False)}\n\nKOD:\n{code}"
     )
@@ -492,7 +632,7 @@ def propose_fix(code: str, findings: list[dict], settings: Settings, *, live: bo
     def validate(raw) -> dict:
         if not isinstance(raw, dict) or not isinstance(raw.get("kod"), str) or not raw["kod"].strip():
             raise LLMError("Model düzeltilmiş kod döndürmedi.")
-        fixed = strip_code_fence(raw["kod"]) + "\n"
+        fixed = strip_new_docstrings(code, strip_code_fence(raw["kod"]) + "\n")
         changes = [str(c)[:200] for c in raw.get("degisiklikler", []) if isinstance(c, str)][:8]
         return {"kod": fixed, "degisiklikler": changes, "dogrulama": verify_fix(code, fixed, config)}
 

@@ -19,9 +19,10 @@ from quality_studio.compare import evaluate_dataset, load_dataset
 from quality_studio.diffview import render_side_by_side
 from quality_studio.engine import analyze
 from quality_studio.evaluation import evaluate
-from quality_studio import hybrid, llm
+from quality_studio import hybrid, llm, project_benchmark, project_hybrid
 from quality_studio.impact import impact, patch_effects
 from quality_studio.models import CATEGORY_TR, CONFIDENCE_TR, SEVERITY_TR
+from quality_studio.project_graph import build_graph
 from quality_studio.project_scan import analyzed, project_summary, scan_archive
 from quality_studio.refactor import apply, suggest, unified_diff
 from quality_studio.report import to_html, to_json, to_sarif
@@ -76,9 +77,11 @@ def _header() -> None:
         dynamic_col.warning("**Dinamik katman:** Docker bulunamadı. Yerel yedek mod kullanılabilir.")
     settings = _llm_settings()
     if settings.resolved_key():
-        llm_col.success(f"**LLM katmanı:** anahtar hazır ({settings.provider} · {settings.resolved_model()}).")
+        llm_col.success(f"**LLM katmanı:** anahtar hazır ({settings.provider} · {settings.resolved_model()} · "
+                        f"{settings.key_source()}).")
     else:
-        llm_col.info("**LLM katmanı:** API anahtarı girilmedi. Hibrit İnceleme sekmesinden girebilirsiniz.")
+        llm_col.info("**LLM katmanı:** API anahtarı yok. `llm_api_key.txt` dosyasını oluşturun ya da Hibrit "
+                     "İnceleme sekmesinden girin.")
 
 
 def _read_upload(upload, limit: int = MAX_SOURCE_BYTES) -> str | None:
@@ -262,7 +265,7 @@ def _static_catalog(findings: list[dict]) -> None:
 def _static_tab() -> None:
     _static_intro()
     code = _current_code()
-    st.caption(f"Analiz edilen kod: **Kod İnceleme** sekmesindeki editör ({len(code.splitlines())} satır).")
+    st.caption(f"Analiz edilen kod: **Hibrit İnceleme** sekmesindeki editör ({len(code.splitlines())} satır).")
     try:
         result = analyze(code)
     except ValueError as exc:
@@ -339,7 +342,7 @@ def _docker_checklist() -> None:
 
 def _use_review_versions() -> None:
     st.session_state["dyn_before"] = st.session_state.get("snapshot", "")
-    st.session_state["dyn_after"] = st.session_state.get("after_edit") or st.session_state.get("after", "")
+    st.session_state["dyn_after"] = st.session_state.get("hy_after") or st.session_state.get("after_edit", "")
 
 
 def _load_demo() -> None:
@@ -353,7 +356,7 @@ def _dynamic_sources() -> tuple[str, str]:
     st.session_state.setdefault("dyn_before", snapshot)
     st.session_state.setdefault("dyn_after", st.session_state.get("after_edit") or snapshot)
     b1, b2 = st.columns(2)
-    b1.button("Kod İnceleme sekmesindeki sürümleri al", on_click=_use_review_versions)
+    b1.button("Hibrit İnceleme sekmesindeki sürümleri al", on_click=_use_review_versions)
     b2.button("Hazır örneği yükle (döngüde liste birleştirme)", on_click=_load_demo)
     left, right = st.columns(2)
     before = left.text_area("Önce sürümü", key="dyn_before", height=220)
@@ -362,16 +365,15 @@ def _dynamic_sources() -> tuple[str, str]:
 
 
 def _benchmark_inputs(before: str, after: str) -> dict | None:
-    def top_level(code: str) -> set[str]:
-        return {n.name for n in ast.parse(code).body if isinstance(n, ast.FunctionDef)}
-
     try:
-        common = sorted(top_level(before) & top_level(after))
+        ast.parse(before)
+        ast.parse(after)
     except SyntaxError:
         st.error("Sürümlerden birinde sözdizimi hatası var.")
         return None
+    common = hybrid.common_functions(before, after)
     if not common:
-        st.info("Ölçüm için iki sürümde de aynı isimli bir üst düzey fonksiyon olmalı.")
+        st.info("Ölçüm için iki sürümde de aynı isimli bir üst düzey fonksiyon veya Sınıf.metot olmalı.")
         return None
     function = st.selectbox("Ölçülecek fonksiyon", common, key="bench_fn")
     args_text = st.text_input("Konumsal argümanlar (JSON dizisi)", value="[]", key="bench_args")
@@ -422,7 +424,7 @@ def _benchmark_result(result: dict, before: str = "", after: str = "") -> None:
     m2.metric("Sonra en yüksek bellek ayırma", f"{a['median_peak_bytes'] / 1024:.1f} KiB")
     st.info(f"**Süre:** {summary['time_verdict']}. **Bellek:** {summary['memory_verdict']}. "
             "(%10'dan küçük farklar ölçüm gürültüsü sayılır.)")
-    st.caption("Çıktılar yalnızca bu girdi için eşleşti. Süre ve bellek ayrı turlarda ölçüldü. "
+    st.caption("Çıktılar yalnızca bu girdi için eşleşti. Süre ve bellek ayrı turlarda ölçülür. "
                "tracemalloc Python ayırmalarını sayar, işlem RSS'ini değil.")
     if before and after:
         _static_vs_dynamic(before, after, result)
@@ -460,7 +462,7 @@ def _dynamic_tab() -> None:
 
 def _llm_settings() -> llm.Settings:
     ss = st.session_state
-    return llm.Settings(provider=ss.get("llm_provider", "Google Gemini"), model=ss.get("llm_model_name", ""),
+    return llm.Settings(provider=ss.get("llm_provider", "Anthropic Claude"), model=ss.get("llm_model_name", ""),
                         api_key=ss.get("llm_key", ""))
 
 
@@ -493,8 +495,11 @@ def _llm_connection() -> tuple[llm.Settings, bool]:
     with st.expander("Bağlantı ayarları", expanded=not _llm_settings().resolved_key()):
         names = list(llm.PROVIDERS)
         st.selectbox("Sağlayıcı", names, key="llm_provider")
-        st.text_input("API anahtarı (yalnızca bu oturumda bellekte tutulur, dosyaya yazılmaz)", type="password",
+        st.text_input("API anahtarı (boşsa llm_api_key.txt veya ortam değişkeni kullanılır)", type="password",
                       key="llm_key")
+        source = _llm_settings().key_source()
+        if source != "yok":
+            st.caption(f"Etkin anahtar kaynağı: **{source}**.")
         st.text_input("Model adı (boşsa varsayılan)", key="llm_model_name",
                       help="Model adları sık değişir. Çalışmazsa 'Modelleri listele' ile geçerli bir ad seçin.")
         if st.button("Modelleri listele", key="llm_list_btn"):
@@ -550,17 +555,152 @@ def _llm_fresh(name: str, code: str) -> dict | None:
 STATUS_TR = {"ast_overlap": "AST ile örtüşüyor", "unverified": "Doğrulanmadı (öneri)"}
 
 
+def _project_opt_controls(files: list[dict], sources: dict[str, str]) -> None:
+    st.markdown("#### Proje Çapında Hibrit Optimizasyon (AST + LLM)")
+    graph = build_graph(sources)
+    plan = project_hybrid.select_targets(files, graph)
+    if not plan["targets"]:
+        st.info("Optimize edilecek düzeltilebilir bulgu içeren uygun dosya bulunamadı.")
+        return
+    default_paths = [t["path"] for t in plan["targets"]]
+    chosen = st.multiselect("Optimize edilecek dosyalar (bağımlılık sırasıyla işlenir)",
+                            default_paths, default=default_paths, key="proj_targets")
+    if plan["skipped"]:
+        with st.expander(f"Atlanan / temiz dosyalar ({len(plan['skipped'])})"):
+            st.dataframe(plan["skipped"], hide_index=True)
+    settings = _llm_settings()
+    if not settings.resolved_key():
+        st.info("Proje optimizasyonu için proje köküne `llm_api_key.txt` koyun veya Hibrit İnceleme sekmesinden "
+                "API anahtarı girin.")
+    c1, c2 = st.columns(2)
+    live = c1.toggle("Canlı çağrı yap", value=True, key="proj_live")
+    rounds = c2.slider("Hata durumunda yeniden deneme turu", 0, 2, 1, key="proj_rounds")
+    consent = st.checkbox("Seçili dosyaların ve bağımlılık özetlerinin LLM'e gönderileceğini anlıyorum",
+                          key="proj_consent")
+    ready = bool(settings.resolved_key()) and consent and bool(chosen)
+    if st.button("Seçili Dosyaları İlişkileri Bozmadan Optimize Et", type="primary",
+                 disabled=not ready, key="proj_opt_btn"):
+        bar = st.progress(0.0, text="Başlıyor...")
+        opts = project_hybrid.OptimizeOptions(live=live, refine_rounds=rounds)
+
+        def step(idx: int, total: int, path: str) -> None:
+            bar.progress(idx / total, text=f"{idx}/{total}: {path}")
+
+        outcome = project_hybrid.optimize_project(sources, chosen, settings, options=opts, on_progress=step)
+        bar.empty()
+        st.session_state["proj_opt"] = outcome
+
+
+def _project_opt_file_card(res: dict) -> None:
+    badge = {"optimize_edildi": "✓ Optimize edildi", "degisiklik_yok": "• Değişiklik yok",
+             "reddedildi": "✗ Reddedildi (orijinal korundu)", "hata": "! Hata"}[res["status"]]
+    with st.expander(f"{badge} · {res['path']} ({res['source']} · {res['model']})"):
+        if res["error"]:
+            st.error(res["error"])
+            return
+        if res["changes"]:
+            st.write("**Değişiklikler:** " + "; ".join(res["changes"]))
+        if res["explanations"]:
+            with st.expander(f"LLM bulgu kararları ({len(res['explanations'])})"):
+                for key, note in res["explanations"].items():
+                    verdict = note.get("karar") or "açıklama"
+                    st.markdown(f"- **{key}** (`{verdict}`): {note.get('gerekce') or note.get('neden', '')}")
+        if res["verification"]:
+            _check_table(res["verification"])
+        if res["candidate"] and res["candidate"].strip() != res["before"].strip():
+            before_issues = analyze(res["before"]).issues
+            cand_res = analyze(res["candidate"])
+            cand_issues = cand_res.issues if cand_res.valid else []
+            lines = max(len(res["before"].splitlines()), len(res["candidate"].splitlines()))
+            components.html(render_side_by_side(res["before"], res["candidate"], before_issues, cand_issues),
+                            height=min(600, max(220, 100 + lines * 23)), scrolling=True)
+
+
+def _project_dynamic_summary(dyn: dict) -> None:
+    if not dyn.get("measurable"):
+        st.info(dyn.get("reason") or dyn.get("error", "Ölçüm yapılamadı."))
+        return
+    if dyn.get("error"):
+        st.error(dyn["error"])
+        return
+    (st.success if dyn["ok"] else st.error)(dyn["verdict"])
+    b, a = dyn["before"], dyn["after"]
+    c1, c2, c3 = st.columns(3)
+    c1.metric("Önce testler", f"{b['tests_run'] - b['failures'] - b['errors']}/{b['tests_run']}",
+              f"{b['duration_ms']:.1f} ms")
+    c2.metric("Sonra testler", f"{a['tests_run'] - a['failures'] - a['errors']}/{a['tests_run']}",
+              f"{a['duration_ms']:.1f} ms")
+    c3.metric("Hız oranı", f"{dyn['speedup']:.2f}×" if dyn.get("speedup") else "–")
+    if dyn.get("regression") and a.get("output"):
+        with st.expander("Kırılan test çıktısı"):
+            st.code(a["output"], language=None)
+
+
+def _project_dynamic_panel(outcome: dict, raw_zip: bytes) -> None:
+    st.markdown("#### Proje Düzeyinde Dinamik Doğrulama (Test Koşucusu)")
+    test_files = project_benchmark.has_project_tests(outcome["before_sources"])
+    if not test_files:
+        st.info("Bu ZIP projesinde `test_*.py` / `*_test.py` test dosyası yok; proje düzeyinde davranış testi "
+                "koşturulamadı. Tek sınıf/fonksiyon ölçümü için **Hibrit İnceleme** sekmesini kullanabilirsiniz.")
+        return
+    st.caption(f"Bulunan test dosyaları ({len(test_files)}): " + ", ".join(test_files[:6]))
+    status = docker_status()
+    mode_label = st.selectbox("Test koşum modu", [MODE_DOCKER, MODE_LOCAL], index=0 if status["daemon"] else 1,
+                              key="proj_dyn_mode")
+    mode = "docker" if mode_label == MODE_DOCKER else "yerel"
+    if mode == "yerel":
+        st.warning("Yerel yedek mod proje testlerini izole olmadan çalıştırır.")
+    consent = st.checkbox("Proje testlerinin Önce ve Sonra sürümlerinde çalıştırılacağını anlıyorum",
+                          key="proj_dyn_consent")
+    if st.button("Proje Testleriyle Dinamik Doğrula", disabled=not consent, key="proj_dyn_btn"):
+        with st.spinner("Proje testleri Önce ve Sonra sürümlerinde çalıştırılıyor..."):
+            st.session_state["proj_dyn"] = project_benchmark.benchmark_project_tests(
+                outcome["before_sources"], outcome["after_sources"],
+                original_zip=raw_zip, options=BenchmarkOptions(mode=mode, timeout=60))
+    dyn = st.session_state.get("proj_dyn")
+    if dyn:
+        _project_dynamic_summary(dyn)
+
+
+def _project_opt_results(raw_zip: bytes) -> None:
+    outcome = st.session_state.get("proj_opt")
+    if not outcome:
+        return
+    s = outcome["summary"]
+    cols = st.columns(4)
+    cols[0].metric("Optimize edilen", f"{s['optimize_edildi']}/{s['targeted']}")
+    cols[1].metric("Toplam bulgu", f"{s['findings_before']} → {s['findings_after']}",
+                   delta=-s["resolved"], delta_color="inverse")
+    cols[2].metric("Reddedilen (korundu)", s["reddedildi"])
+    cols[3].metric("Kırık referans", f"{s['broken_refs_before']} → {s['broken_refs_after']}")
+    for res in outcome["results"]:
+        _project_opt_file_card(res)
+    zip_bytes = project_hybrid.build_optimized_zip(raw_zip, outcome["after_sources"])
+    st.download_button("Optimize Edilmiş Projeyi İndir (.zip)", zip_bytes,
+                       file_name="optimized_project.zip", mime="application/zip")
+    st.download_button("Proje Hibrit Raporunu İndir (.json)", project_hybrid.project_hybrid_report(outcome),
+                       file_name="project_hybrid_report.json", mime="application/json")
+    _project_dynamic_panel(outcome, raw_zip)
+
+
 def _project_tab() -> None:
     st.write("Bir Python projesinin ZIP dosyasını yükleyin. Dosyalar statik olarak incelenir; "
              "`__pycache__`, sanal ortamlar ve `.git` atlanır.")
     archive = st.file_uploader("Proje ZIP dosyası", type=["zip"], key="project_zip")
-    if archive is None or not st.button("Projeyi tara"):
+    if archive is not None and st.button("Projeyi tara", key="proj_scan_btn"):
+        try:
+            raw = archive.getvalue()
+            files = scan_archive(raw)
+        except ValueError as exc:
+            st.error(str(exc))
+            return
+        st.session_state["proj_scan"] = {"name": archive.name, "bytes": raw, "files": files}
+        st.session_state.pop("proj_opt", None)
+        st.session_state.pop("proj_dyn", None)
+    scan = st.session_state.get("proj_scan")
+    if not scan:
         return
-    try:
-        files = scan_archive(archive.getvalue())
-    except ValueError as exc:
-        st.error(str(exc))
-        return
+    files = scan["files"]
     summary = project_summary(files)
     cols = st.columns(4)
     cols[0].metric("İncelenen dosya", f"{summary['analyzed_files']}/{summary['files']}")
@@ -572,6 +712,39 @@ def _project_tab() -> None:
     entries = analyzed(files)
     st.download_button("SARIF indir", to_sarif(entries), file_name="results.sarif.json")
     st.download_button("JSON indir", to_json(entries), file_name="project_review.json")
+    _project_graph_view(files)
+    sources = {f["path"]: f["source"] for f in files if f.get("source") and f.get("error") is None}
+    if sources:
+        _project_opt_controls(files, sources)
+        _project_opt_results(scan["bytes"])
+
+
+def _project_graph_view(files: list[dict]) -> None:
+    sources = {f["path"]: f["source"] for f in files if f.get("source") and f.get("error") is None}
+    if not sources:
+        return
+    graph = build_graph(sources)
+    st.markdown("#### Proje Bağımlılık ve Sözleşme Haritası")
+    c1, c2, c3 = st.columns(3)
+    c1.metric("İç bağımlılık", sum(len(v) for v in graph["dependencies"].values()))
+    c2.metric("Döngüsel bağımlılık", len(graph["cycles"]))
+    c3.metric("Kırık referans / imza", len(graph["broken_refs"]))
+    if graph["cycles"]:
+        st.warning("Döngüsel bağımlılıklar: " + " | ".join(" → ".join(c) for c in graph["cycles"]))
+    if graph["broken_refs"]:
+        st.error("Dosyalar arası kırık import veya imza uyuşmazlığı bulundu:")
+        st.dataframe(graph["broken_refs"], hide_index=True)
+    with st.expander("Bağımlılık haritası ve optimizasyon sırası"):
+        rows = []
+        for idx, path in enumerate(graph["order"], 1):
+            c = graph["contracts"][path]
+            rows.append({
+                "Sıra": idx, "Dosya": path,
+                "İçe aktardıkları": ", ".join(graph["dependencies"][path]) or "–",
+                "Kullanan dosyalar": ", ".join(graph["dependents"][path]) or "–",
+                "Fonksiyon / Sınıf": f"{len(c['functions'])} / {len(c['classes'])}",
+            })
+        st.dataframe(rows, hide_index=True)
 
 
 def _comparison_rows(pair: dict) -> list[dict]:
@@ -599,8 +772,8 @@ def _label_summary(result: dict) -> None:
 
 
 def _dataset_tab() -> None:
-    st.write("`etiket,kod` sütunlu bir CSV yükleyin; her satır bir örnektir (bkz. `data/example_dataset.csv`). "
-             "`human` ve `ai` gibi kaynağı belgelenmiş etiketler kullanın; yazarlık asla tahmin edilmez.")
+    st.write("`label,code` (veya `etiket,kod`) sütunlu bir CSV yükleyin; her satır bir örnektir (bkz. "
+             "`data/example_dataset.csv`). `human` ve `ai` gibi kaynağı belgelenmiş etiketler kullanın.")
     upload = st.file_uploader("Veri seti CSV", type=["csv"], key="dataset")
     if upload is None or not st.button("Veri setini değerlendir"):
         return
@@ -869,7 +1042,8 @@ def _hybrid_llm_step(snapshot: str, findings: list[dict], settings: llm.Settings
                "Anahtarsız da statik ve dinamik katmanlar çalışır.")
     has_key = bool(settings.resolved_key())
     if not has_key:
-        st.info("LLM için API anahtarınızı aşağıdaki **Bağlantı ayarları** bölümüne yapıştırın.")
+        st.info("LLM için proje köküne `llm_api_key.txt` dosyası koyun veya aşağıdaki **Bağlantı ayarları**ndan API "
+                "anahtarınızı yapıştırın.")
     consent = st.checkbox("Bu kodun seçili sağlayıcıya gönderileceğini anlıyorum", key="llm_consent")
     ready = has_key and consent
     if st.button("Hibrit incelemeyi çalıştır (LLM doğrular, açıklar, düzeltir)", key="hy_run",
@@ -1071,7 +1245,8 @@ def _hybrid_verdict(code: str, after: str, cards: list[dict], check: dict | None
     stored = st.session_state.get("hy_review") or {}
     meta = {"source": stored.get("source"), "model": stored.get("model")}
     extras = (review or {}).get("data", {}).get("ek_sorunlar")
-    report = hybrid.hybrid_report(code, after or None, cards, check, dyn, meta, extras)
+    report = hybrid.hybrid_report(code, after or None, cards, check, dyn, meta, extras,
+                                  allow_behavior_change=allow_change)
     st.download_button("Hibrit raporu indir (JSON)", json.dumps(report, indent=2, ensure_ascii=False),
                        file_name="hybrid_report.json")
 

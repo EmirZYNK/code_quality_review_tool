@@ -21,13 +21,13 @@ def _ignored(path: PurePosixPath) -> bool:
     return any(part in IGNORED_DIRS or part.endswith(".egg-info") for part in path.parts[:-1])
 
 
-def _analyze_source(path: str, raw: bytes, config: Config | None) -> dict:
+def _analyze_source(path: str, raw: bytes, config: Config | None, *, external: bool = False) -> dict:
     try:
         source = raw.decode("utf-8-sig")
     except UnicodeDecodeError:
         return {"path": path, "source": "", "result": None, "error": "UTF-8 değil; dosya atlandı"}
     try:
-        result = analyze(source, config)
+        result = analyze(source, config, external=external)
     except ValueError as exc:
         return {"path": path, "source": source, "result": None, "error": str(exc)}
     return {"path": path, "source": source, "result": result, "error": None}
@@ -61,7 +61,7 @@ def _read_member(archive: zipfile.ZipFile, info: zipfile.ZipInfo) -> bytes:
     return raw
 
 
-def scan_archive(payload: bytes, config: Config | None = None) -> list[dict]:
+def scan_archive(payload: bytes, config: Config | None = None, *, external: bool = False) -> list[dict]:
     """Analyse every .py file in a ZIP. Raises ValueError for unsafe or oversized archives."""
     if len(payload) > MAX_ARCHIVE_BYTES:
         raise ValueError("ZIP 5 MB sınırını aşıyor")
@@ -76,13 +76,13 @@ def scan_archive(payload: bytes, config: Config | None = None) -> list[dict]:
             total += info.file_size
             if total > MAX_TOTAL_UNCOMPRESSED:
                 raise ValueError("Açılmış Python dosyaları 5 MB sınırını aşıyor")
-            files.append(_analyze_source(str(path), _read_member(archive, info), config))
+            files.append(_analyze_source(str(path), _read_member(archive, info), config, external=external))
     if not files:
         raise ValueError("ZIP içinde .py dosyası bulunamadı")
     return files
 
 
-def scan_directory(root: Path, config: Config | None = None) -> list[dict]:
+def scan_directory(root: Path, config: Config | None = None, *, external: bool = False) -> list[dict]:
     """Analyse every .py file below root (symlinks are not followed)."""
     root = Path(root)
     files: list[dict] = []
@@ -93,7 +93,7 @@ def scan_directory(root: Path, config: Config | None = None) -> list[dict]:
         if path.stat().st_size > MAX_FILE_BYTES:
             files.append({"path": str(relative), "source": "", "result": None, "error": "Dosya çok büyük; atlandı"})
             continue
-        files.append(_analyze_source(str(relative), path.read_bytes(), config))
+        files.append(_analyze_source(str(relative), path.read_bytes(), config, external=external))
         if len(files) > MAX_FILES:
             raise ValueError(f"Çok fazla Python dosyası (en fazla {MAX_FILES})")
     if not files:

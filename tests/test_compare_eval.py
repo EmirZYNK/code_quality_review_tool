@@ -32,6 +32,10 @@ class DatasetLoadingTests(unittest.TestCase):
     def test_bytes_with_bom(self):
         self.assertEqual(load_dataset("\ufefflabel,code\na,x\n".encode("utf-8"))[0][0], "a")
 
+    def test_turkish_column_names_accepted(self):
+        samples = load_dataset("etiket,kod\nhuman,x = 1\n")
+        self.assertEqual(samples, [("human", "x = 1")])
+
 
 class StatisticsTests(unittest.TestCase):
     def test_cliffs_delta_extremes(self):
@@ -88,6 +92,16 @@ class DatasetEvaluationTests(unittest.TestCase):
         for pair in result["comparisons"]:
             stat = pair["defect_density"]
             self.assertGreaterEqual(stat["p_adjusted_bonferroni"], stat["p_value"])
+
+    def test_human_vs_ai_dataset_loads_and_evaluates_cleanly(self):
+        from pathlib import Path
+        path = Path(__file__).resolve().parent.parent / "data" / "human_vs_ai_dataset.csv"
+        samples = load_dataset(path.read_bytes())
+        result = evaluate_dataset(samples)
+        self.assertEqual(result["labels"]["human"]["valid_samples"], 20)
+        self.assertEqual(result["labels"]["ai"]["valid_samples"], 20)
+        self.assertEqual(result["labels"]["human"]["syntax_errors"], 0)
+        self.assertEqual(result["labels"]["ai"]["syntax_errors"], 0)
 
 
 class GroundTruthTests(unittest.TestCase):

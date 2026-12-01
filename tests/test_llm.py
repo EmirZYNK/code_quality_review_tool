@@ -98,7 +98,10 @@ class ExplainTests(CacheIsolation):
             llm.explain_findings(CODE, self.findings, SETTINGS, transport=offline)
 
     def test_missing_key_and_oversized_code(self):
-        with mock.patch.dict("os.environ", {}, clear=True), self.assertRaises(llm.LLMError):
+        missing = Path(self.tmp.name) / "yok.txt"
+        with mock.patch.dict("os.environ", {}, clear=True), \
+                mock.patch.object(llm, "API_KEY_FILE", missing), \
+                self.assertRaises(llm.LLMError):
             llm.explain_findings(CODE, self.findings, llm.Settings(api_key=""), transport=transport_returning({}))
         with self.assertRaises(llm.LLMError):
             llm.explain_findings("x = 1\n" * 10_000, self.findings, SETTINGS, transport=transport_returning({}))
@@ -145,6 +148,13 @@ class FixTests(CacheIsolation):
         with self.assertRaises(llm.LLMError):
             llm.propose_fix(CODE, self.findings, SETTINGS, transport=transport_returning({"x": 1}))
 
+    def test_signature_or_method_break_is_rejected(self):
+        before = "class Svc:\n    def run(self, x):\n        return eval(x)\n"
+        findings = analyze(before).issues
+        bad_sig = "import ast\nclass Svc:\n    def run(self, x, required_extra):\n        return ast.literal_eval(x)\n"
+        out = llm.propose_fix(before, findings, SETTINGS, transport=transport_returning({"kod": bad_sig}))
+        self.assertFalse(out.data["dogrulama"]["verified"])
+
 
 class ProviderTests(unittest.TestCase):
     def test_http_error_messages_are_turkish_and_keyless(self):
@@ -168,6 +178,33 @@ class ProviderTests(unittest.TestCase):
         self.assertEqual(llm._complete(groq, "s", "u", transport), '{"ok": 1}')
         self.assertTrue(calls[0][0].endswith("/chat/completions"))
         self.assertEqual(calls[0][1]["Authorization"], "Bearer k")
+
+    def test_anthropic_claude_request_and_response(self):
+        calls = []
+
+        def transport(url, headers, body):
+            calls.append((url, headers, body))
+            return {"content": [{"type": "text", "text": '{"ok": 1}'}], "stop_reason": "end_turn"}
+
+        claude = llm.Settings(provider="Anthropic Claude", api_key="sk-ant-test")
+        self.assertEqual(claude.resolved_model(), "claude-haiku-5-5")
+        self.assertEqual(llm._complete(claude, "sys", "usr", transport), '{"ok": 1}')
+        url, headers, body = calls[0]
+        self.assertTrue(url.endswith("/v1/messages"))
+        self.assertEqual(headers["x-api-key"], "sk-ant-test")
+        self.assertEqual(headers["anthropic-version"], llm.ANTHROPIC_VERSION)
+        self.assertEqual((body["model"], body["system"]), ("claude-haiku-5-5", "sys"))
+        self.assertNotIn("temperature", body)
+
+    def test_read_key_file_strips_comments_and_quotes(self):
+        with tempfile.TemporaryDirectory() as folder:
+            key_file = Path(folder) / "llm_api_key.txt"
+            key_file.write_text('# aciklama\n  "sk-ant-123"  \n', encoding="utf-8")
+            with mock.patch.dict("os.environ", {}, clear=True), \
+                    mock.patch.object(llm, "API_KEY_FILE", key_file):
+                s = llm.Settings(provider="Anthropic Claude")
+                self.assertEqual(s.resolved_key(), "sk-ant-123")
+                self.assertEqual(s.key_source(), str(key_file))
 
 
 class ResilienceTests(CacheIsolation):

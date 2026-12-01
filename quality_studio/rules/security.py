@@ -88,11 +88,15 @@ class _Visitor(ast.NodeVisitor):
     visit_FunctionDef = _visit_function
     visit_AsyncFunctionDef = _visit_function
 
+    def _is_tracked_transform(self, value: ast.AST, names: set[str]) -> bool:
+        return (isinstance(value, ast.Call) and isinstance(value.func, ast.Attribute)
+                and isinstance(value.func.value, ast.Name) and value.func.value.id in names)
+
     def _track_string(self, targets, value) -> None:
         names = self.dynamic_sql_names[-1]
         for target in targets:
             if isinstance(target, ast.Name):
-                if is_dynamic_string(value):
+                if is_dynamic_string(value) or self._is_tracked_transform(value, names):
                     names.add(target.id)
                 else:
                     names.discard(target.id)
@@ -135,6 +139,19 @@ class _Visitor(ast.NodeVisitor):
         for arg, default in pairs:
             if looks_like_secret_name(arg.arg) and _literal_secret(default):
                 self.ctx.report("SEC105", default, f"Koda gömülü olası gizli bilgi, '{arg.arg}' varsayılan değeri")
+
+    def visit_Compare(self, node: ast.Compare):
+        operands = [node.left, *node.comparators]
+        for op, (left, right) in zip(node.ops, zip(operands, operands[1:])):
+            if isinstance(op, (ast.Eq, ast.NotEq)):
+                self._credential_compare(left, right, node)
+                self._credential_compare(right, left, node)
+        self.generic_visit(node)
+
+    def _credential_compare(self, candidate: ast.AST, other: ast.AST, node: ast.AST) -> None:
+        name = _target_name(candidate)
+        if name and looks_like_secret_name(name) and _literal_secret(other):
+            self.ctx.report("SEC105", node, f"Koda gömülü olası gizli bilgi karşılaştırması: '{name}'")
 
     # -- calls ---------------------------------------------------------------
     def visit_Call(self, node: ast.Call):
@@ -202,5 +219,3 @@ class _Visitor(ast.NodeVisitor):
 def run(ctx: Context) -> None:
     """Run all security checks."""
     _Visitor(ctx).visit(ctx.tree)
-
-

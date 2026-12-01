@@ -25,19 +25,24 @@ MIN_GROUP_FOR_INFERENCE = 10
 
 
 def load_dataset(raw: bytes | str, max_rows: int = MAX_ROWS, max_chars: int = MAX_SAMPLE_CHARS):
-    """Parse a 'label,code' CSV into (label, code) pairs, with clear errors."""
+    """Parse a 'label,code' (or 'etiket,kod') CSV into (label, code) pairs, with clear errors."""
     text = raw.decode("utf-8-sig") if isinstance(raw, bytes) else raw
     previous = csv.field_size_limit(max_chars * 2)
     try:
         reader = csv.DictReader(io.StringIO(text))
-        if not reader.fieldnames or not {"label", "code"} <= set(reader.fieldnames):
+        fields = set(reader.fieldnames or [])
+        if {"label", "code"} <= fields:
+            label_col, code_col = "label", "code"
+        elif {"etiket", "kod"} <= fields:
+            label_col, code_col = "etiket", "kod"
+        else:
             found = ", ".join(reader.fieldnames or []) or "none"
-            raise ValueError(f"CSV must have 'label' and 'code' columns (found: {found})")
+            raise ValueError(f"CSV must have 'label' and 'code' (or 'etiket' and 'kod') columns (found: {found})")
         samples = []
         for number, row in enumerate(reader, start=2):
             if len(samples) >= max_rows:
                 raise ValueError(f"En fazla {max_rows} örnek olabilir")
-            label, code = (row["label"] or "").strip(), row["code"] or ""
+            label, code = (row[label_col] or "").strip(), row[code_col] or ""
             if not label:
                 raise ValueError(f"Satır {number}: etiket boş")
             if len(code) > max_chars:

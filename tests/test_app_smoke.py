@@ -162,8 +162,10 @@ class AppSmokeTests(unittest.TestCase):
         self.assertEqual(fake.logged("error"), [])
 
     def test_hybrid_without_key_asks_for_key_but_static_layer_works(self):
+        from quality_studio import llm
         fake = FakeStreamlit(pressed={"Kodu analiz et"})
-        with mock.patch.dict("os.environ", {}, clear=True):
+        with mock.patch.dict("os.environ", {}, clear=True), \
+                mock.patch.object(llm, "API_KEY_FILE", Path("/yok/llm_api_key.txt")):
             _run_app(fake)
         infos = " ".join(str(a) for a in fake.logged("info"))
         self.assertIn("API anahtar", infos)
@@ -217,7 +219,6 @@ class AppSmokeTests(unittest.TestCase):
             _run_app(fake)
         bench.assert_not_called()
         self.assertTrue(any("Geçersiz JSON" in str(a) for a in fake.logged("error")))
-
 
     def _headings(self, fake):
         return [a[0] for a in fake.logged("markdown") if a and isinstance(a[0], str) and a[0].startswith("#### ")]

@@ -9,7 +9,7 @@ SRC = "def f(x):\n    return x\n"
 
 class ValidationTests(unittest.TestCase):
     def test_missing_docker(self):
-        with patch.object(bench.shutil, "which", return_value=None):
+        with patch.object(bench, "find_docker", return_value=None):
             result = bench.benchmark(SRC, SRC, "f")
         self.assertFalse(result["ok"])
         self.assertIn("Docker", result["error"])
@@ -151,7 +151,7 @@ class SummaryAndStatusTests(unittest.TestCase):
         self.assertFalse(bench.summarize({"ok": False})["ok"])
 
     def test_status_without_docker_cli(self):
-        with patch.object(bench.shutil, "which", return_value=None):
+        with patch.object(bench, "find_docker", return_value=None):
             self.assertEqual(bench.docker_status(), {"cli": False, "daemon": False, "image": False})
 
     def test_status_with_running_daemon_and_image(self):

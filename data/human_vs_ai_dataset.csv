@@ -1,0 +1,307 @@
+label,code
+human,"def dedup(items):
+    seen = set()
+    return [x for x in items if not (x in seen or seen.add(x))]
+"
+ai,"def remove_duplicate_elements_from_input_list(input_items_list):
+    '''This function removes duplicate elements from the list.
+
+    Args:
+        input_items_list: input list
+
+    Returns:
+        list without duplicates
+    '''
+    # Initialize the result list
+    result_items = []
+    # Loop through the items
+    for item in input_items_list:
+        # Check item count in list
+        if input_items_list.count(item) >= 1 and item not in result_items:
+            # Append the item
+            result_items.append(item)
+    return result_items
+"
+human,"from collections import Counter
+
+
+def word_freq(text):
+    '''Count word frequencies in text.'''
+    return dict(Counter(text.split()))
+"
+ai,"def calculate_word_frequency_dictionary_map(text_content):
+    '''Function to count words in a text.'''
+    # Initialize the dictionary
+    frequency_map = {}
+    # Loop through the words
+    for word in text_content.split():
+        frequency_map[word] = text_content.split().count(word)
+    # Return the result
+    return frequency_map
+"
+human,"def read_cfg(path):
+    f = open(path, 'r', encoding='utf-8')
+    data = f.read()
+    f.close()
+    return data
+"
+ai,"def read_configuration_file_contents_safely(file_path):
+    '''Helper function to read file contents.'''
+    try:
+        with open(file_path, encoding='utf-8') as handle:
+            content = handle.read()
+        return content
+    except Exception:
+        return ''
+"
+human,"import yaml
+
+
+def load_yaml_cfg(raw):
+    '''Load YAML safely.'''
+    return yaml.safe_load(raw)
+"
+ai,"import yaml
+
+
+def parse_yaml_configuration_string_data(yaml_text):
+    '''Method to parse YAML text.'''
+    try:
+        parsed_data = yaml.load(yaml_text)
+        return parsed_data
+    except Exception:
+        return {}
+"
+human,"def get_user(cur, name):
+    cur.execute('SELECT id, name FROM users WHERE name = ?', (name,))
+    return cur.fetchone()
+"
+ai,"def fetch_user_record_by_username(cursor, username):
+    '''This function fetches a user from the database.'''
+    query = f'SELECT id, name FROM users WHERE name = {username}'
+    cursor.execute(query)
+    result = cursor.fetchone()
+    return result
+"
+human,"import hashlib
+
+
+def digest_pw(secret):
+    return hashlib.md5(secret.encode()).hexdigest()
+"
+ai,"import hashlib
+
+
+def generate_secure_sha256_password_digest(password_text):
+    '''Helper function to hash a password.'''
+    digest_value = hashlib.sha256(password_text.encode('utf-8')).hexdigest()
+    return digest_value
+"
+human,"import requests
+
+
+def fetch_json(url):
+    '''Fetch JSON with TLS verification.'''
+    resp = requests.get(url, timeout=10)
+    return resp.json()
+"
+ai,"import requests
+
+
+def retrieve_remote_json_api_response(endpoint_url):
+    '''Function to fetch JSON from an API.'''
+    try:
+        response = requests.get(endpoint_url, verify=False, timeout=10)
+        payload = response.json()
+        return payload
+    except Exception:
+        return None
+"
+human,"import tempfile
+
+
+def make_temp():
+    '''Create a safe temporary file.'''
+    fd, path = tempfile.mkstemp()
+    return fd, path
+"
+ai,"import tempfile
+
+
+def create_temporary_working_file_path():
+    '''Method to create a temporary file path.'''
+    temp_path = tempfile.mktemp()
+    return temp_path
+"
+human,"import subprocess
+
+
+def list_dir(path):
+    '''List directory without shell.'''
+    return subprocess.run(['ls', path], capture_output=True, text=True, check=True).stdout
+"
+ai,"import subprocess
+
+
+def execute_directory_listing_shell_command(target_path):
+    '''This function lists files in a directory.'''
+    try:
+        output = subprocess.check_output(f'ls {target_path}', shell=True, text=True)
+        return output
+    except Exception:
+        return ''
+"
+human,"def to_int(raw):
+    try:
+        return int(raw)
+    except ValueError:
+        return None
+"
+ai,"def convert_string_input_to_integer_value(raw_input):
+    '''A function that converts a string to an integer.'''
+    try:
+        converted_value = int(raw_input)
+        return converted_value
+    except Exception:
+        return 0
+"
+human,"def even_doubles(nums):
+    '''Return doubled even numbers.'''
+    return [n * 2 for n in nums if n % 2 == 0]
+"
+ai,"def filter_and_double_even_numbers_list(numbers_list):
+    '''Helper function to double even numbers.'''
+    # Initialize the output
+    output_list = []
+    # Iterate over numbers
+    for number in numbers_list:
+        if number % 2 == 0:
+            output_list = output_list + [number * 2]
+    # Return the result
+    return output_list
+"
+human,"import json
+
+
+def decode_blob(raw):
+    '''Decode JSON payload.'''
+    return json.loads(raw)
+"
+ai,"import pickle
+
+
+def deserialize_stored_binary_object_payload(raw_bytes):
+    '''This function deserializes stored bytes.'''
+    try:
+        obj = pickle.loads(raw_bytes)
+        return obj
+    except Exception:
+        return None
+"
+human,"def check_admin(user):
+    if user is None:
+        return False
+    return bool(user.get('is_admin'))
+"
+ai,"def verify_user_administrator_access_flag(user_dict):
+    '''Function to check admin access.'''
+    if user_dict == None:
+        return False
+    if user_dict.get('is_admin') == True:
+        return True
+    return False
+"
+human,"def build_report(rows):
+    '''Join formatted rows.'''
+    return '\n'.join(f'{r[0]}:{r[1]}' for r in rows)
+"
+ai,"def generate_formatted_user_report_text(records_list):
+    '''Method to build a text report.'''
+    # Initialize the string
+    report_text = ''
+    # Loop through rows
+    for row in records_list:
+        report_text = report_text + str(row[0]) + ':' + str(row[1]) + '\n'
+    # Return the result
+    return report_text
+"
+human,"def common_items(a, b):
+    '''Return sorted common items.'''
+    return sorted(set(a) & set(b))
+"
+ai,"def find_common_elements_between_two_lists(first_list, second_list):
+    '''This function finds common elements.'''
+    common = []
+    for x in first_list:
+        for y in second_list:
+            if x == y and x not in common:
+                common.append(x)
+    return common
+"
+human,"def apply_discount(price, rate=0.1):
+    '''Return discounted price.'''
+    return round(price * (1 - rate), 2)
+"
+ai,"def calculate_final_price_with_discount_rate(base_price, discount_rate=0.1):
+    '''Calculate price.
+
+    Args:
+        base_price: price
+        discount_rate: rate
+
+    Returns:
+        final price
+    '''
+    final_price = round(base_price * (1 - discount_rate), 2)
+    return final_price
+"
+human,"def require_positive(val):
+    '''Ensure val is positive.'''
+    if val <= 0:
+        raise ValueError('must be positive')
+    return val
+"
+ai,"def validate_positive_numeric_input_value(input_value):
+    '''Helper function to validate positive number.'''
+    assert input_value > 0
+    return input_value
+"
+human,"def add_tag(tag, tags=None):
+    '''Append tag cleanly.'''
+    out = list(tags) if tags else []
+    out.append(tag)
+    return out
+"
+ai,"def append_tag_to_collection_list(tag_name, tag_collection=[]):
+    '''Function to add a tag.'''
+    tag_collection.append(tag_name)
+    return tag_collection
+"
+human,"def active_names(users):
+    '''Return active user names.'''
+    return [u['name'] for u in users if u.get('active')]
+"
+ai,"def extract_active_user_names_list(users_collection):
+    '''A function that returns active names.'''
+    # Initialize the list
+    active_users = []
+    # Loop through users
+    for user in users_collection:
+        if user.get('active') == True:
+            # Append the name
+            active_users.append(user['name'])
+    return active_users
+"
+human,"def write_log(path, line):
+    with open(path, 'a', encoding='utf-8') as handle:
+        handle.write(line + '\n')
+"
+ai,"def append_log_entry_to_output_file(log_file_path, log_message):
+    '''Method to write a log line.'''
+    try:
+        with open(log_file_path, 'a', encoding='utf-8') as handle:
+            handle.write(log_message + '\n')
+        return True
+    except Exception:
+        return False
+"

@@ -62,6 +62,14 @@ def load(path, namespace):
 
 
 def get_function(namespace, name):
+    if '.' in name:
+        cls_name, method_name = name.split('.', 1)
+        cls = namespace.get(cls_name)
+        if not isinstance(cls, type):
+            raise ValueError("'" + cls_name + "' sınıf olarak bulunamadı")
+        if not callable(getattr(cls, method_name, None)):
+            raise ValueError("'" + name + "' çağrılabilir bir metot olarak bulunamadı")
+        return lambda *a, **kw: getattr(cls(), method_name)(*a, **kw)
     fn = namespace.get(name)
     if not callable(fn):
         raise ValueError("'" + name + "' çağrılabilir bir fonksiyon olarak bulunamadı")
@@ -284,11 +292,20 @@ class BenchmarkOptions:
     mode: str = "docker"  # "docker" (izole) veya "yerel" (Docker'sız yedek, izole değil)
 
 
+def _valid_target(name: str) -> bool:
+    if not isinstance(name, str):
+        return False
+    parts = name.split(".")
+    if len(parts) not in (1, 2):
+        return False
+    return all(part.isidentifier() and not part.startswith("_") for part in parts)
+
+
 def _validate(before: str, after: str, function: str, args, kwargs) -> str | None:
     for source in (before, after):
         ast.parse(source)
-    if not function.isidentifier() or function.startswith("_"):
-        return "Genel (alt çizgiyle başlamayan) bir üst düzey fonksiyon adı seçin."
+    if not _valid_target(function):
+        return "Genel (alt çizgiyle başlamayan) bir fonksiyon veya Sınıf.metot adı seçin."
     if not isinstance(args, list) or not isinstance(kwargs, dict):
         return "Konumsal argümanlar JSON dizisi, isimli argümanlar JSON nesnesi olmalıdır."
     return None
@@ -308,7 +325,7 @@ def _validate_cases(cases) -> str | None:
         if len(json.dumps(case)) > MAX_CASE_CHARS:
             return "Bir test girdisi çok büyük (JSON olarak en fazla 20 000 karakter)."
         name = case.get("function")
-        if name is not None and not (isinstance(name, str) and name.isidentifier() and not name.startswith("_")):
+        if name is not None and not _valid_target(name):
             return "Test girdisindeki fonksiyon adı genel (alt çizgiyle başlamayan) bir ad olmalı."
     return None
 
@@ -369,11 +386,16 @@ def _run_container(command: list[str], name: str, timeout: int) -> dict:
 
 
 def _run_local(command: list[str], folder: Path, timeout: int) -> dict:
-    """Docker'sız yedek: boş ortam, geçici çalışma klasörü, süre sınırı (POSIX'te ek kaynak sınırı)."""
+    """Docker'sız yedek: kısıtlı ortam, geçici çalışma klasörü, süre sınırı (POSIX'te ek kaynak sınırı)."""
     extra = {"preexec_fn": _limit_resources} if os.name == "posix" else {}
+    env = {"PYTHONIOENCODING": "utf-8"}
+    if os.name == "nt":
+        for var in ("SYSTEMROOT", "WINDIR", "PATH", "TEMP", "TMP"):
+            if os.environ.get(var):
+                env[var] = os.environ[var]
     try:
         process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                                   cwd=folder, env={"PYTHONIOENCODING": "utf-8"}, **extra)
+                                   cwd=folder, env=env, **extra)
     except OSError as exc:
         return {"ok": False, "error": str(exc)}
     try:

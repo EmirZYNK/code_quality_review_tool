@@ -478,6 +478,15 @@ class VerdictCardTests(unittest.TestCase):
         cards = hybrid.build_cards(self.findings, None, None, None)
         self.assertFalse(hybrid.hybrid_report(EVAL_CODE, None, cards, None, None)["llm_review"]["ran"])
 
+    def test_report_respects_allow_behavior_change(self):
+        cards = self._cards("onayla")
+        check = llm.verify_fix("def f(x):\n    return x == None\n", "def f(x):\n    return x is None\n")
+        dyn = {"result": {"ok": False, "error": "farklı", "before_outcome": "a", "after_outcome": "b",
+                          "cases": [{"label": "g", "same": False}]}}
+        rep = hybrid.hybrid_report("def f(x):\n    return x == None\n", "def f(x):\n    return x is None\n",
+                                   cards, check, dyn, allow_behavior_change=True)
+        self.assertEqual(rep["verdict"]["decision"], "kabul_uyari")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -61,6 +61,7 @@ class _Visitor(ast.NodeVisitor):
     def __init__(self, ctx: Context):
         self.ctx = ctx
         self.function_depth = 0
+        self._managed_opens: set[int] = set()
 
     def _visit_function(self, node) -> None:
         cfg = self.ctx.config
@@ -127,9 +128,31 @@ class _Visitor(ast.NodeVisitor):
                 break
         self.generic_visit(node)
 
+    def _mark_with_opens(self, node) -> None:
+        for item in node.items:
+            for sub in ast.walk(item.context_expr):
+                if isinstance(sub, ast.Call) and isinstance(sub.func, ast.Name) and sub.func.id == "open":
+                    self._managed_opens.add(id(sub))
+
+    def visit_With(self, node: ast.With) -> None:
+        self._mark_with_opens(node)
+        self.generic_visit(node)
+
+    def visit_AsyncWith(self, node: ast.AsyncWith) -> None:
+        self._mark_with_opens(node)
+        self.generic_visit(node)
+
+    def visit_Return(self, node: ast.Return) -> None:
+        if isinstance(node.value, ast.Call) and isinstance(node.value.func, ast.Name) and node.value.func.id == "open":
+            self._managed_opens.add(id(node.value))
+        self.generic_visit(node)
+
+    def visit_Call(self, node: ast.Call) -> None:
+        if isinstance(node.func, ast.Name) and node.func.id == "open" and id(node) not in self._managed_opens:
+            self.ctx.report("CQ203", node)
+        self.generic_visit(node)
+
 
 def run(ctx: Context) -> None:
     """Run the code smell, style and reliability checks."""
     _Visitor(ctx).visit(ctx.tree)
-
-

@@ -97,6 +97,14 @@ class ReviewRegressionTests(unittest.TestCase):
             with self.subTest(rule=rule):
                 self.assertIn(rule, rules(code))
 
+    def test_step1_rule_fixes(self):
+        self.assertIn("CQ203", rules("f = open('a.txt')\n"))
+        self.assertNotIn("CQ203", rules("with open('a.txt') as f:\n    pass\n"))
+        self.assertIn("SEC105", rules("if password == 'admin123':\n    pass\n"))
+        self.assertIn("PERF101", rules("for i in range(len(xs)):\n    for j in range(len(xs) - 1):\n        pass\n"))
+        self.assertIn("RED001", rules("import os\nos = 5\n"))
+        self.assertIn("RED002", rules("def _f():\n    a, b = pair()\n    return a\n"))
+
 
 class ScoreAndMetricTests(unittest.TestCase):
     def test_score_does_not_saturate(self):

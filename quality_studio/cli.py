@@ -45,9 +45,9 @@ def _load_config(args: argparse.Namespace) -> Config:
 
 def _collect(path: Path, config: Config, external: bool):
     if path.is_dir():
-        return analyzed(scan_directory(path, config))
+        return analyzed(scan_directory(path, config, external=external))
     if path.suffix.lower() == ".zip":
-        return analyzed(scan_archive(path.read_bytes(), config))
+        return analyzed(scan_archive(path.read_bytes(), config, external=external))
     return [(path.name, analyze(path.read_text(encoding="utf-8-sig"), config, external=external))]
 
 
