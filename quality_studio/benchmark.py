@@ -256,54 +256,68 @@ def exec_roots(side):
     return roots
 
 
-def run_unittest(side):
-    roots = exec_roots(side)
-    reset_modules(roots)
-    target = str(roots[0])
-    start = time.perf_counter_ns()
-    buf = io.StringIO()
-    loader = unittest.TestLoader()
+def _discover(loader, target):
     suite = loader.discover(start_dir=target, top_level_dir=target)
     if suite.countTestCases() == 0:
         for sub in ('tests', 'test'):
             sub_dir = pathlib.Path(target) / sub
             if sub_dir.is_dir():
                 suite.addTests(loader.discover(start_dir=str(sub_dir), top_level_dir=str(sub_dir)))
+    return suite
+
+
+def run_unittest(side):
+    roots = exec_roots(side)
+    reset_modules(roots)
+    target = str(roots[0])
+    loader = unittest.TestLoader()
+    suite = _discover(loader, target)
     if suite.countTestCases() == 0:
         return None, {}
-    hit = {}
+    buf = io.StringIO()
+    start = time.perf_counter_ns()
+    with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+        res = unittest.TextTestRunner(stream=buf, verbosity=1).run(suite)
+    elapsed_ms = (time.perf_counter_ns() - start) / 1e6
+
+    hit, file_cache = {}, {}
     root_path = pathlib.Path(target).resolve()
 
     def tracer(frame, event, arg):
-        if event == 'line':
+        if event != 'call':
+            return None
+        fname = frame.f_code.co_filename
+        if fname not in file_cache:
             try:
-                rel = pathlib.Path(frame.f_code.co_filename).resolve().relative_to(root_path).as_posix()
+                file_cache[fname] = pathlib.Path(fname).resolve().relative_to(root_path).as_posix()
             except ValueError:
-                rel = None
-            if rel is not None:
-                hit.setdefault(rel, set()).add(frame.f_lineno)
-        return tracer
+                file_cache[fname] = None
+        rel = file_cache[fname]
+        if rel is None:
+            return None
+        lines_set = hit.setdefault(rel, set())
+        def on_line(f, ev, a):
+            if ev == 'line':
+                lines_set.add(f.f_lineno)
+            return on_line
+        return on_line
 
-    with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+    cov_buf = io.StringIO()
+    cov_suite = _discover(unittest.TestLoader(), target)
+    with contextlib.redirect_stdout(cov_buf), contextlib.redirect_stderr(cov_buf):
         sys.settrace(tracer)
         try:
-            res = unittest.TextTestRunner(stream=buf, verbosity=1).run(suite)
+            unittest.TextTestRunner(stream=cov_buf, verbosity=0).run(cov_suite)
         finally:
             sys.settrace(None)
-    elapsed_ms = (time.perf_counter_ns() - start) / 1e6
+
     failed = {t.id() for t, _ in res.failures + res.errors}
     info = {
-        'run': res.testsRun,
-        'failures': len(res.failures),
-        'errors': len(res.errors),
-        'passed': res.testsRun - len(failed),
-        'failed_ids': sorted(failed),
-        'ms': round(elapsed_ms, 2),
-        'output': buf.getvalue()[-800:],
+        'run': res.testsRun, 'failures': len(res.failures), 'errors': len(res.errors),
+        'passed': res.testsRun - len(failed), 'failed_ids': sorted(failed),
+        'ms': round(elapsed_ms, 2), 'output': buf.getvalue()[-800:],
     }
-    cov = {k: len(v) for k, v in sorted(hit.items())}
-    return info, cov
-
+    return info, {k: len(v) for k, v in sorted(hit.items())}
 
 def materialize(value):
     if isinstance(value, collections.abc.Iterator):
@@ -339,11 +353,13 @@ def same_value(a, b):
         pass
     return repr(a) == repr(b)
 
-
 def measure_case(case):
     mod = importlib.import_module(case['module'])
     fn = getattr(mod, case['function'])
     with contextlib.redirect_stdout(Null()), contextlib.redirect_stderr(Null()):
+        for _ in range(3):
+            a, kw = copy.deepcopy(case['args']), copy.deepcopy(case['kwargs'])
+            consume(fn(*a, **kw))
         samples = []
         for _ in range(cfg['repeats']):
             a, kw = copy.deepcopy(case['args']), copy.deepcopy(case['kwargs'])

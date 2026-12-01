@@ -74,6 +74,18 @@ class MiniShopTests(unittest.TestCase):
     def test_cart_add(self):
         self.assertEqual(service.add_to_cart("kalem"), ["kalem"])
 
+        
+    def test_bulk_catalog_and_sku_checks(self):
+        prices = [float(i) for i in range(1500)]
+        taxed = service.calculate_taxed_prices(prices)
+        self.assertEqual(len(taxed), 1500)
+        self.assertEqual(taxed[10], 12.0)
+        tags = [f"tag-{i % 150}" for i in range(600)]
+        dups = service.find_duplicate_tags(tags)
+        self.assertEqual(len(dups), 150)
+        skus = [f"SKU-{i}" for i in range(450)]
+        self.assertFalse(service.has_duplicate_skus(skus))
+        self.assertTrue(service.has_duplicate_skus([*skus, "SKU-0"]))
 
 if __name__ == "__main__":
     unittest.main()

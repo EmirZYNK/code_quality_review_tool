@@ -802,6 +802,13 @@ def _show_project_dyn_result(dyn: dict | None) -> None:
         st.success(dyn.get("summary_text", "Dinamik doğrulama başarılı."))
     else:
         st.error(dyn.get("error", "Dinamik doğrulama başarısız."))
+    if dyn.get("ok") and dyn.get("before") and dyn.get("after"):
+        info = summarize(dyn)
+        b, a = dyn["before"], dyn["after"]
+        c1, c2, c3 = st.columns(3)
+        c1.metric("Senaryo Önce (medyan)", f"{b['median_ms']:.4f} ms")
+        c2.metric("Senaryo Sonra (medyan)", f"{a['median_ms']:.4f} ms")
+        c3.metric("Hız oranı", f"{info['speedup']:.2f}×" if info.get("speedup") else "–")
     if dyn.get("coverage"):
         st.caption("Çalışma zamanı satır kapsamı (testlerin dokunduğu satır sayısı):")
         st.dataframe([{"Dosya": k, "Çalışan satır": v} for k, v in dyn["coverage"].items()],
