@@ -172,6 +172,16 @@ class RedundancyAndAiTests(unittest.TestCase):
         self.assertNotIn("AIP003", rules(one))
         self.assertIn("AIP003", rules(many))
 
+    def test_new_ai_pattern_rules(self):
+        self.assertIn("AIP006", rules("if len(xs) == 0:\n    pass\n"))
+        self.assertNotIn("AIP006", rules("if not xs:\n    pass\n"))
+        self.assertIn("AIP007", rules("def _f(x):\n    if x > 0:\n        return True\n    else:\n        return False\n"))
+        self.assertNotIn("AIP007", rules("def _f(x):\n    return x > 0\n"))
+        self.assertIn("AIP008", rules("def _f(s):\n    import json\n    return json.loads(s)\n"))
+        self.assertIn("AIP009", rules("for i in range(len(xs)):\n    print(xs[i])\n"))
+        self.assertNotIn("AIP009", rules("for i in range(len(xs)):\n    xs[i] = 0\n"))
+        self.assertIn("AIP010", rules("def _f(items_list):\n    output_result = sum(items_list)\n    return output_result\n"))
+
 
 if __name__ == "__main__":
     unittest.main()

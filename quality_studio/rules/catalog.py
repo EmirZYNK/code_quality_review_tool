@@ -142,6 +142,21 @@ RULES: dict[str, RuleMeta] = dict(
         _meta("SYN001", "Sözdizimi hatası", "Syntax", "high", "high",
               "Kod ayrıştırılamadığı için başka hiçbir analiz yapılamaz.",
               "Python sözdizimini düzeltin."),
+              _meta("AIP006", "len() ile açık sıfır uzunluk kontrolü", "AI Pattern", "info", "low",
+              "Pythonic doğruluk kontrolü ('if not x:' / 'if x:') yerine 'len(x) == 0' yazımı üretilmiş kodda sıktır.",
+              "Boşluk kontrolü için doğrudan 'if not x:' veya 'if x:' kullanın."),
+        _meta("AIP007", "Gereksiz boolean if/else dönüşü", "AI Pattern", "info", "low",
+              "Koşulun ardından açıkça True/False döndüren if/else bloğu üretilmiş veya şablon kodda sık görülür.",
+              "İfadeyi doğrudan döndürün (ör. 'return bool(koşul)' veya 'return koşul')."),
+        _meta("AIP008", "Fonksiyon gövdesinde yerel import", "AI Pattern", "info", "low",
+              "Tek parça üretilen LLM fonksiyonlarında import satırları sıkça dosya başı yerine fonksiyon içine konur.",
+              "İsteğe bağlı/koşullu değilse import satırlarını dosya başına taşıyın."),
+        _meta("AIP009", "range(len()) ile salt indeksleme", "AI Pattern", "info", "low",
+              "Yalnızca eleman okumak için 'for i in range(len(x))' kullanmak üretilmiş kodda sık görülen C tarzı alışkanlıktır.",
+              "Doğrudan elemanlar üzerinde dönün ('for öğe in x:') veya 'enumerate(x)' kullanın."),
+        _meta("AIP010", "Tür/rol son ekli yapay değişken adları", "AI Pattern", "info", "low",
+              "Aynı kapsamda birden fazla '_list', '_dict', '_str', '_result', '_value' gibi adlandırma LLM üslubuna özgüdür.",
+              "Kapsam bağlam veriyorsa değişkenlere tür değil anlam ifade eden kısa adlar verin."),
     ]
 )
 

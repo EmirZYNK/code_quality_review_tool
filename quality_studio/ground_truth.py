@@ -292,4 +292,15 @@ CASES: list[Case] = [
                 log.warning('not a number: %r', text)
                 return None
         """),
+        _c("aip006_len_zero", "def _empty(items):\n    if len(items) == 0:\n        return True\n    return False\n",
+       "AIP006", "AIP007"),
+    _c("aip006_truthiness_ok", "def _empty(items):\n    return not items\n"),
+    _c("aip007_redundant_bool", "def _pos(x):\n    if x > 0:\n        return True\n    else:\n        return False\n",
+       "AIP007"),
+    _c("aip007_direct_bool_ok", "def _pos(x):\n    return x > 0\n"),
+    _c("aip008_local_import", "def _parse(text):\n    import json\n    return json.loads(text)\n", "AIP008"),
+    _c("aip009_range_len", "def _show(items):\n    for i in range(len(items)):\n        print(items[i])\n", "AIP009"),
+    _c("aip009_enumerate_ok", "def _show(items):\n    for i, item in enumerate(items):\n        print(i, item)\n"),
+    _c("aip010_hungarian_names",
+       "def _calc(numbers_list):\n    total_value = sum(numbers_list)\n    return total_value * 2\n", "AIP010"),
 ]

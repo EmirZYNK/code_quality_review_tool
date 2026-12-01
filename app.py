@@ -8,12 +8,14 @@ from __future__ import annotations
 import ast
 import json
 from html import escape
+from pathlib import Path
 
 import pandas as pd
 import streamlit as st
 import streamlit.components.v1 as components
-from quality_studio.graphview import render_dependency_graph
 
+from quality_studio import hybrid, llm, project_agent, project_index
+from quality_studio.ai_detector import analyze_authorship, compare_codes, evaluate_authorship_dataset
 from quality_studio.astview import category_counts, finding_nodes, rule_table, tree_text
 from quality_studio.benchmark import BenchmarkOptions, benchmark, benchmark_project, docker_status, summarize
 from quality_studio.codeview import render_code
@@ -21,7 +23,7 @@ from quality_studio.compare import evaluate_dataset, load_dataset
 from quality_studio.diffview import render_side_by_side
 from quality_studio.engine import analyze
 from quality_studio.evaluation import evaluate
-from quality_studio import hybrid, llm, project_agent, project_index
+from quality_studio.graphview import render_dependency_graph
 from quality_studio.impact import impact, patch_effects
 from quality_studio.models import CATEGORY_TR, CONFIDENCE_TR, SEVERITY_TR
 from quality_studio.project_scan import _analyze_source, analyzed, project_summary, scan_archive
@@ -70,6 +72,71 @@ DEMO_PROJECT = {
         '        conn.execute("INSERT INTO users VALUES (1, \'Ada\')")\n'
         '        self.assertIsNone(handle_profile(conn, None))\n'
         '        self.assertEqual(handle_profile(conn, 1), (1, "Ada"))\n'
+    ),
+}
+
+PAIR_EXAMPLES = {
+    "Palindrom Kontrolü (İnsan vs YZ)": (
+        "def is_palindrome(s: str) -> bool:\n"
+        "    cleaned = ''.join(c.lower() for c in s if c.isalnum())\n"
+        "    return cleaned == cleaned[::-1]\n",
+        "def check_if_string_is_palindrome(input_string_value: str) -> bool:\n"
+        '    """Checks whether a given string is a palindrome.\n\n'
+        "    Args:\n        input_string_value: The string to be checked.\n\n"
+        '    Returns:\n        True if palindrome, False otherwise.\n    """\n'
+        "    try:\n"
+        "        # Initialize normalized list\n"
+        "        normalized_list = []\n"
+        "        # Iterate through characters\n"
+        "        for i in range(len(input_string_value)):\n"
+        "            ch = input_string_value[i]\n"
+        "            if ch.isalnum():\n"
+        "                normalized_list.append(ch.lower())\n"
+        "        if len(normalized_list) == 0:\n"
+        "            return True\n"
+        "        is_palindrome_result = normalized_list == normalized_list[::-1]\n"
+        "        return is_palindrome_result\n"
+        "    except Exception:\n"
+        "        return False\n",
+    ),
+    "İki Sayı Toplamı / Two Sum (İnsan vs YZ)": (
+        "def two_sum(nums, target):\n"
+        "    seen = {}\n"
+        "    for i, x in enumerate(nums):\n"
+        "        if target - x in seen:\n"
+        "            return [seen[target - x], i]\n"
+        "        seen[x] = i\n"
+        "    return []\n",
+        "def calculate_two_sum_indices(numbers_list, target_sum_value):\n"
+        "    # Initialize lookup dictionary\n"
+        "    lookup_dictionary = {}\n"
+        "    # Loop through numbers\n"
+        "    for idx, current_number in enumerate(numbers_list):\n"
+        "        complement_value = target_sum_value - current_number\n"
+        "        if complement_value in lookup_dictionary:\n"
+        "            result_indices_pair = [lookup_dictionary[complement_value], idx]\n"
+        "            return result_indices_pair\n"
+        "        lookup_dictionary[current_number] = idx\n"
+        "    empty_fallback_list = []\n"
+        "    return empty_fallback_list\n",
+    ),
+    "Kelime Frekansı (İnsan vs YZ)": (
+        "from collections import Counter\n\n\n"
+        "def word_freq(text):\n"
+        "    return dict(Counter(text.lower().split()))\n",
+        "def compute_word_frequencies_from_raw_text(raw_text_input):\n"
+        "    # Initialize dictionary\n"
+        "    frequency_count_dictionary = {}\n"
+        "    # Split text into words\n"
+        "    extracted_words_list = raw_text_input.lower().split()\n"
+        "    # Count words\n"
+        "    for word_item in extracted_words_list:\n"
+        "        if word_item in frequency_count_dictionary:\n"
+        "            frequency_count_dictionary[word_item] += 1\n"
+        "        else:\n"
+        "            frequency_count_dictionary[word_item] = 1\n"
+        "    final_output_result = frequency_count_dictionary\n"
+        "    return final_output_result\n",
     ),
 }
 
@@ -265,7 +332,7 @@ def _static_intro() -> None:
     with st.expander("Nasıl çalışır? (adım adım)", expanded=True):
         st.markdown(
             "1. **Kod → AST:** `ast.parse` kodu düğümlere böler (fonksiyon, atama, çağrı...).\n"
-            "2. **Kurallar gezer:** 36 kural ağacı dolaşır (güvenlik, performans, kod kokusu, gereksiz kod, YZ göstergesi).\n"
+            "2. **Kurallar gezer:** 41 kural ağacı dolaşır (güvenlik, performans, kod kokusu, gereksiz kod, YZ göstergesi).\n"
             "3. **Bulgu üretilir:** her bulgu satır, kategori, önem, güven, neden ve düzeltme bilgisiyle gelir.\n"
             "4. **Skor ve metrikler:** karmaşıklık, satır ve düğüm sayıları ile sezgisel bir skor hesaplanır.\n"
             "5. **Güvenlik:** kod hiçbir zaman içe aktarılmaz veya çalıştırılmaz.")
@@ -887,17 +954,73 @@ def _label_summary(result: dict) -> None:
                   for k, s in result["labels"].items()], hide_index=True, use_container_width=True)
 
 
-def _dataset_tab() -> None:
-    st.write("`etiket,kod` sütunlu bir CSV yükleyin; her satır bir örnektir (bkz. `data/example_dataset.csv`). "
-             "`human` ve `ai` gibi kaynağı belgelenmiş etiketler kullanın; yazarlık asla tahmin edilmez.")
-    upload = st.file_uploader("Veri seti CSV", type=["csv"], key="dataset")
-    if upload is None or not st.button("Veri setini değerlendir"):
+def _load_pair_example() -> None:
+    choice = st.session_state.get("cmp_preset", next(iter(PAIR_EXAMPLES)))
+    human_code, ai_code = PAIR_EXAMPLES[choice]
+    st.session_state["cmp_left"] = human_code
+    st.session_state["cmp_right"] = ai_code
+
+
+def _render_authorship_signals(title: str, info: dict) -> None:
+    st.markdown(f"**{title}** — {info['verdict_tr']} (YZ: **%{info['ai_score']}** · İnsan: **%{info['human_score']}**)")
+    if info["ai_signals"]:
+        for sig in info["ai_signals"]:
+            st.markdown(f":orange[• YZ sinyali:] {sig}")
+    if info["human_signals"]:
+        for sig in info["human_signals"]:
+            st.markdown(f":green[• İnsan sinyali:] {sig}")
+    if not info["ai_signals"] and not info["human_signals"]:
+        st.caption("Belirgin baskın stil sinyali saptanmadı.")
+    if info["aip_findings"]:
+        with st.expander(f"Tetiklenen AIP kuralları ({len(info['aip_findings'])})"):
+            st.dataframe([{"Satır": f["line"], "Kural": f["rule"], "Açıklama": f["message"]}
+                          for f in info["aip_findings"]], hide_index=True, use_container_width=True)
+
+
+def _pair_compare_result(cmp: dict) -> None:
+    m1, m2, m3 = st.columns(3)
+    m1.metric("Kod A · YZ Olasılığı", f"%{cmp['first']['ai_score']}", delta=cmp["first"]["verdict_tr"])
+    m2.metric("Kod B · YZ Olasılığı", f"%{cmp['second']['ai_score']}", delta=cmp["second"]["verdict_tr"])
+    m3.metric("Fark (Kod B - Kod A)", f"{cmp['score_diff']:+d} puan")
+    st.info(cmp["summary"])
+    chart_df = pd.DataFrame([
+        {"Ölçüt": "YZ Olasılığı (%)", "Kod A": cmp["first"]["ai_score"], "Kod B": cmp["second"]["ai_score"]},
+        {"Ölçüt": "100 satırda AIP yoğunluğu", "Kod A": cmp["first"]["features"]["aip_density"],
+         "Kod B": cmp["second"]["features"]["aip_density"]},
+        {"Ölçüt": "Ort. değişken uzunluğu", "Kod A": cmp["first"]["features"]["avg_identifier_length"],
+         "Kod B": cmp["second"]["features"]["avg_identifier_length"]},
+    ]).set_index("Ölçüt")
+    st.bar_chart(chart_df)
+    st.dataframe(cmp["feature_rows"], hide_index=True, use_container_width=True)
+    sig_left, sig_right = st.columns(2)
+    with sig_left:
+        _render_authorship_signals("Kod A Sinyalleri", cmp["first"])
+    with sig_right:
+        _render_authorship_signals("Kod B Sinyalleri", cmp["second"])
+
+
+def _pair_compare_tab() -> None:
+    st.write("Bir **İnsan yazımı** ve bir **Yapay Zekâ yazımı** kodu yan yana koyun; genişletilmiş AIP001–AIP010 "
+             "kuralları ve stilometrik ölçütlerle hangisinin ne kadar YZ sinyali taşıdığını karşılaştırın.")
+    default_pair = next(iter(PAIR_EXAMPLES.values()))
+    st.session_state.setdefault("cmp_left", default_pair[0])
+    st.session_state.setdefault("cmp_right", default_pair[1])
+    c1, c2 = st.columns([3, 1])
+    c1.selectbox("Hazır örnek çifti", list(PAIR_EXAMPLES), key="cmp_preset")
+    c2.button("Seçili örneği yükle", on_click=_load_pair_example, key="cmp_load_btn")
+    left_col, right_col = st.columns(2)
+    code_a = left_col.text_area("Kod A (ör. İnsan yazımı)", key="cmp_left", height=270)
+    code_b = right_col.text_area("Kod B (ör. Yapay Zekâ yazımı)", key="cmp_right", height=270)
+    cmp = compare_codes(code_a, code_b, "Kod A", "Kod B")
+    if not cmp["valid"]:
+        st.error(cmp["error"])
         return
-    if upload.size > 5_000_000:
-        st.error("CSV en fazla 5 MB olabilir")
-        return
+    _pair_compare_result(cmp)
+
+
+def _show_csv_results(samples) -> None:
     try:
-        result = evaluate_dataset(load_dataset(upload.getvalue()))
+        result = evaluate_dataset(samples)
     except ValueError as exc:
         st.error(str(exc))
         return
@@ -908,8 +1031,48 @@ def _dataset_tab() -> None:
         st.markdown(f"**{pair['a']} ve {pair['b']}** (n = {pair['n_a']} / {pair['n_b']})")
         st.dataframe(_comparison_rows(pair), hide_index=True, use_container_width=True)
         st.caption(f"Sözdizimi hata oranı farkı (Fisher exact p): {pair['syntax_error_fisher_p']}")
+    det_eval = evaluate_authorship_dataset(samples)
+    bm = det_eval["binary_metrics"]
+    if bm["total"]:
+        st.markdown("**YZ Dedektörü Sınıflandırma Başarımı (eşik: %50)**")
+        d1, d2, d3, d4 = st.columns(4)
+        d1.metric("Doğruluk (Accuracy)", bm["accuracy"] or 0)
+        d2.metric("Kesinlik (Precision)", bm["precision"] or 0)
+        d3.metric("Duyarlılık (Recall)", bm["recall"] or 0)
+        d4.metric("F1", bm["f1"] or 0)
+        if det_eval["separation"] is not None:
+            st.caption(f"Ortalama YZ skoru — human: %{det_eval['mean_ai_score_by_label'].get('human', '-')}"
+                       f" · ai: %{det_eval['mean_ai_score_by_label'].get('ai', '-')}"
+                       f" (ayrım farkı: +{det_eval['separation']} puan).")
     st.download_button("Değerlendirme JSON'unu indir", json.dumps(result, indent=2, ensure_ascii=False),
                        file_name="evaluation.json")
+
+
+def _dataset_tab() -> None:
+    t1, t2 = st.tabs(["İki Kodu Karşılaştır (İnsan vs YZ)", "Toplu Veri Seti (CSV)"])
+    with t1:
+        _pair_compare_tab()
+    with t2:
+        st.write("`label,code` sütunlu bir CSV yükleyin; her satır bir örnektir (`data/example_dataset.csv` gibi). "
+                 "`human` ve `ai` gibi kaynağı belgelenmiş etiketler kullanın; yazarlık asla kesin iddia edilmez.")
+        upload = st.file_uploader("Veri seti CSV", type=["csv"], key="dataset")
+        c1, c2 = st.columns(2)
+        run_uploaded = c1.button("Veri setini değerlendir", disabled=upload is None)
+        run_demo = c2.button("Örnek veri setini değerlendir (data/example_dataset.csv)")
+        if run_uploaded and upload is not None:
+            if upload.size > 5_000_000:
+                st.error("CSV en fazla 5 MB olabilir")
+                return
+            try:
+                _show_csv_results(load_dataset(upload.getvalue()))
+            except ValueError as exc:
+                st.error(str(exc))
+        elif run_demo:
+            demo_path = Path(__file__).resolve().parent / "data" / "example_dataset.csv"
+            if not demo_path.is_file():
+                st.error("data/example_dataset.csv bulunamadı.")
+                return
+            _show_csv_results(load_dataset(demo_path.read_bytes()))
 
 
 def _evaluation_tab() -> None:
@@ -1107,6 +1270,11 @@ def _hybrid_analysis():
 def _ast_section(snapshot: str, result) -> None:
     """Bölüm 1'in devamı: metrikler, işaretli kod ve AST bulgu tablosu (karar ve açıklama 2. bölümde)."""
     _summary_metrics(result)
+    authorship = analyze_authorship(snapshot)
+    if authorship["valid"]:
+        st.caption(f"YZ Benzerlik İndeksi (stilometrik): **%{authorship['ai_score']}** — "
+                   f"{authorship['verdict_tr']} (güven: {authorship['confidence']}). "
+                   "Olasılıksal göstergedir, kesin kanıt değildir.")
     _code_viewer(snapshot, result.issues)
     if result.findings:
         st.dataframe([{"Satır": f["line"], "Kural": f["rule"], "Kategori": _category_tr(f["category"]),
