@@ -2,6 +2,7 @@
 import unittest
 
 from quality_studio import astview
+from quality_studio.rules import RULES
 from quality_studio.engine import analyze
 
 CODE = (
@@ -38,7 +39,7 @@ class AstViewTests(unittest.TestCase):
 
     def test_rule_table_covers_catalog_and_counts_hits(self):
         rows = astview.rule_table(self.findings)
-        self.assertEqual(len(rows), 41)
+        self.assertEqual(len(rows), len(RULES))
         self.assertEqual(next(r for r in rows if r["Kural"] == "SEC104")["Bu kodda"], 1)
 
     def test_category_counts_use_turkish_names(self):
