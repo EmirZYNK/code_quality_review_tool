@@ -96,6 +96,9 @@ RULES: dict[str, RuleMeta] = dict(
         _meta("CQ106", "True/False ile ==/!= karşılaştırması", "Style", "low", "high",
               "Mantıksal sabitle karşılaştırmak gereksizdir ve bool olmayan değerlerde yanıltabilir.",
               "Doğrudan koşulu yazın; kimlik isteniyorsa 'is True'/'is False' kullanın."),
+        _meta("CQ109", "Çok uzun satır", "Style", "low", "high",
+              "Çok uzun satırlar ekrana sığmaz; kod incelemesini ve yan yana (diff) karşılaştırmayı zorlaştırır.",
+              "Satırı parantez içinde birkaç satıra bölün veya ifadeyi ara değişkenlere ayırın."),
         # --- Güvenilirlik -------------------------------------------------
         _meta("CQ105", "Değiştirilebilir varsayılan argüman", "Reliability", "medium", "high",
               "Varsayılan nesne bir kez oluşur ve tüm çağrılar arasında paylaşılır.",
@@ -106,6 +109,11 @@ RULES: dict[str, RuleMeta] = dict(
         _meta("CQ202", "Susturulmuş istisna", "Reliability", "medium", "high",
               "Hatalar görünmez kalır ve sonraki sonuçları bozabilir.",
               "Hatayı işleyin veya kaydedin ya da yukarı doğru iletin.", "CWE-390"),
+        _meta("CQ110", "except Exception içinde yalnızca print", "Reliability", "medium", "high",
+              "Hata sadece ekrana yazdırılıp yutuluyor; program hiçbir şey olmamış gibi devam eder, hata kayıtlara "
+              "girmez ve sonraki sonuçlar sessizce bozulabilir.",
+              "Belirli bir hata türünü yakalayın, logging ile kaydedin ve gerekiyorsa hatayı raise ile yeniden "
+              "fırlatın.", "CWE-390"),
         # --- Performans ---------------------------------------------------
         _meta("PERF101", "İç içe döngüler", "Performance", "low", "low",
               "İş, döngü sayılarının çarpımı kadar büyür; gerçek maliyet veri boyutuna bağlıdır.",
@@ -116,6 +124,11 @@ RULES: dict[str, RuleMeta] = dict(
         _meta("PERF103", "Döngüde listeyi birleştirerek büyütme", "Performance", "medium", "medium",
               "'x = x + [öğe]' her turda listeyi kopyalar (toplam maliyet karesel).",
               "x.append(öğe), x.extend(...) veya liste üretimi (comprehension) kullanın."),
+        _meta("PERF104", "Döngü içinde re.compile() / open() çağrısı", "Performance", "low", "medium",
+              "Döngünün her turunda aynı düzenli ifade yeniden derleniyor veya aynı dosya yeniden açılıyor; "
+              "bu iş döngüden önce bir kez yapılabilir.",
+              "re.compile(...) sonucunu döngüden önce (ya da modül düzeyinde) bir değişkene alın; "
+              "dosyayı döngüden önce bir kez açın."),
         # --- Gereksiz kod -------------------------------------------------
         _meta("RED001", "Kullanılmayan import", "Redundancy", "low", "high",
               "Kullanılmayan importlar karmaşa ve yükleme maliyeti ekler.",

@@ -20,6 +20,7 @@ class Config:
     verbose_name_chars: int = 32
     restating_comment_min: int = 3
     ai_hungarian_min_names: int = 2
+    max_line_length: int = 120  # CQ109: lines longer than this are reported (matches ruff line-length)
 
     def with_disabled(self, rules) -> "Config":
         """Return a copy with additional rule ids disabled."""
