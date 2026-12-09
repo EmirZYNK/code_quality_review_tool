@@ -148,6 +148,9 @@ RULES: dict[str, RuleMeta] = dict(
         _meta("RED006", "Gereksiz pass", "Redundancy", "low", "high",
               "Bloğun başka ifadeleri varsa pass'in etkisi yoktur.",
               "pass satırını silin."),
+        _meta("RED007", "Gereksiz if/else ile True/False döndürme", "Redundancy", "low", "high",
+              "Koşulu if/else ile True veya False'a çevirip döndürmek gereksiz uzun bir yazımdır; koşulun kendisi zaten bir bool değeridir.",
+              "Doğrudan 'return bool(koşul)' yazın (ters durumda 'return not koşul')."),
         # --- YZ üretimi göstergeleri (olasılıksal) ------------------------
         _meta("AIP001", "Geçici değişken hemen döndürülüyor", "AI Pattern", "info", "low",
               "Bir isme atayıp hemen döndürmek, üretilmiş kodda sık görülen bir alışkanlıktır.",
