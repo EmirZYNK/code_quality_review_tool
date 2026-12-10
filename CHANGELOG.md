@@ -1,5 +1,31 @@
 # Changelog
 
+## Unreleased — Arayüz yenilemesi (Calendly esinli açık tema, kod inceleme botu görünümü)
+
+### Changed
+- **Üst menü:** sol ZIP paneli ve sağ sayfa menüsü kaldırıldı; `st.navigation(position="top")` ile altı sayfa:
+  Ana sayfa, İnceleme, Proje, İnsan vs YZ, Kural değerlendirmesi, Nasıl çalışır. ZIP gezgini yalnızca Proje sayfasında.
+- **Tema:** Calendly esinli açık tema (beyaz zemin, mavi `#006BFF` vurgu, lacivert `#0B3558` başlıklar, hap biçimli
+  butonlar) `.streamlit/config.toml` içinde; ~215 satırlık gömülü CSS `assets/style.css` dosyasına taşındı.
+  Kod görüntüleyici, diff ve bağımlılık grafiği editör görünümü için koyu kaldı.
+- `use_container_width=True` → `width="stretch"` (Streamlit'in eskimiş parametresi); `streamlit>=1.50`.
+- **İnceleme sayfası:** sonuçlar dört sekmede (Bulgular, Kod görünümü, LLM doğrulama, Düzelt ve ölç); üstte skor ve
+  önem dağılımı kutucukları. Sayfa açılınca örnek kod hemen incelenir. Bölüm başlıklarındaki numaralar kaldırıldı.
+- Uygulama adı her yerde "Code Quality Studio".
+
+### Added
+- **Ana sayfa** (`quality_studio/landing.py`): başlık, motorun örnek kodda gerçekten bulduğu bir bulgunun kartı,
+  koddan hesaplanan sayılar (kural sayısı, etiketli vaka, precision/recall), dört adımlı "Nasıl çalışır",
+  proje tanımındaki altı sorun sınıfı ve "İncelemeyi başlat" çağrısı.
+- **İnceleme yorumu kartları** (`quality_studio/reviewcard.py`): her bulgu için tür | önem etiketi, kural ve CWE,
+  satır numaralı kod parçası, "Neden sorun?", "Nasıl düzeltilir?" ve varsa otomatik düzeltmenin − / + farkı.
+- `tests/test_reviewcard.py`; arayüz duman testleri yeni sayfa yapısına göre güncellendi (sayfa seçimi `page=`),
+  ana sayfa için duman testi eklendi. Bütün test takımı (317 test) geçiyor.
+
+### Fixed
+- `rules/ai_patterns.py` içindeki `_redundant_bool_return` iki yardımcıya bölündü (karmaşıklık 20 → eşik altı);
+  aracın kendi kodu üzerindeki öz-denetim testi yeniden geçiyor. Davranış değişmedi (değerlendirme sonuçları aynı).
+
 ## Unreleased — Adım 2 kapanışı: LLM kararı kodun üstünde, sıkı eleme gerekçesi
 
 ### Added

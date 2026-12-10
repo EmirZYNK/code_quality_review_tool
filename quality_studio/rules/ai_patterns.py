@@ -158,25 +158,33 @@ def _single_bool_assign(stmts: list[ast.stmt]) -> tuple[str, bool] | None:
     return None
 
 
+def _is_redundant_bool_if(node: ast.If) -> bool:
+    """'if c: return True else: return False' veya 'if c: x = True else: x = False' (ya da tersi)."""
+    ret_a, ret_b = _single_bool_return(node.body), _single_bool_return(node.orelse)
+    if ret_a is not None and ret_b is not None:
+        return ret_a != ret_b
+    asg_a, asg_b = _single_bool_assign(node.body), _single_bool_assign(node.orelse)
+    return asg_a is not None and asg_b is not None and asg_a[0] == asg_b[0] and asg_a[1] != asg_b[1]
+
+
+def _fallthrough_bool_ifs(block: list[ast.stmt]):
+    """'if c: return True' ardından 'return False' (else olmadan); bloktaki ilk if için."""
+    for idx, (first, second) in enumerate(zip(block, block[1:])):
+        if not isinstance(first, ast.If) or first.orelse or any(isinstance(s, ast.If) for s in block[:idx]):
+            continue
+        b1 = _single_bool_return(first.body)
+        b2 = _bool_const(second.value) if isinstance(second, ast.Return) else None
+        if b1 is not None and b2 is not None and b1 != b2:
+            yield first
+
+
 def _redundant_bool_return(ctx: Context) -> None:
     for node in ast.walk(ctx.tree):
-        if not isinstance(node, ast.If):
-            continue
-        ret_a, ret_b = _single_bool_return(node.body), _single_bool_return(node.orelse)
-        if ret_a is not None and ret_b is not None and ret_a != ret_b:
-            ctx.report("AIP007", node)
-            continue
-        asg_a, asg_b = _single_bool_assign(node.body), _single_bool_assign(node.orelse)
-        if asg_a is not None and asg_b is not None and asg_a[0] == asg_b[0] and asg_a[1] != asg_b[1]:
+        if isinstance(node, ast.If) and _is_redundant_bool_if(node):
             ctx.report("AIP007", node)
     for block in statement_lists(ctx.tree):
-        for idx, (first, second) in enumerate(zip(block, block[1:])):
-            if (isinstance(first, ast.If) and not first.orelse
-                    and not any(isinstance(s, ast.If) for s in block[:idx])):
-                b1 = _single_bool_return(first.body)
-                b2 = _bool_const(second.value) if isinstance(second, ast.Return) else None
-                if b1 is not None and b2 is not None and b1 != b2:
-                    ctx.report("AIP007", first)
+        for node in _fallthrough_bool_ifs(block):
+            ctx.report("AIP007", node)
 
 
 def _local_imports(ctx: Context) -> None:

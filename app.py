@@ -1,4 +1,4 @@
-"""Code Quality Studio: tek Streamlit arayüzü (API anahtarı veya dış servis gerekmez).
+"""Code Quality Studio: Streamlit arayüzü (statik analiz anahtarsız çalışır; LLM katmanı isteğe bağlıdır).
 
 Çalıştırma:  streamlit run app.py
 Gönderilen kod ayrıştırılır, çalıştırılmaz (yalnızca isteğe bağlı Docker benchmark'ı hariç).
@@ -14,7 +14,7 @@ import pandas as pd
 import streamlit as st
 import streamlit.components.v1 as components
 
-from quality_studio import hybrid, llm, project_agent, project_index
+from quality_studio import hybrid, landing, llm, project_agent, project_index, reviewcard
 from quality_studio.ai_detector import analyze_authorship, compare_codes, evaluate_authorship_dataset
 from quality_studio.astview import category_counts, finding_nodes, rule_table, tree_text
 from quality_studio.benchmark import BenchmarkOptions, benchmark, benchmark_project, docker_status, summarize
@@ -140,222 +140,8 @@ PAIR_EXAMPLES = {
     ),
 }
 
-_APP_CSS = """<style>
-[data-testid="stHeader"],[data-testid="stToolbar"],[data-testid="stDecoration"],
-[data-testid="stElementContainer"]:has(style),
-[data-testid="stElementContainer"]:has(.qs-tabbar),
-[data-testid="stElementContainer"]:has(.qs-center-stage){
-    display:none !important;height:0 !important;margin:0 !important;padding:0 !important;
-}
-html,body,[data-testid="stAppViewContainer"],.stApp,[data-testid="stMain"]{
-    height:100vh !important;max-height:100vh !important;overflow:hidden !important;
-    background:
-        radial-gradient(circle at 18% 12%,rgba(132,152,206,.92) 0%,rgba(132,152,206,0) 52%),
-        radial-gradient(circle at 85% 18%,rgba(164,174,214,.85) 0%,rgba(164,174,214,0) 55%),
-        radial-gradient(circle at 75% 88%,rgba(242,198,184,.92) 0%,rgba(242,198,184,0) 58%),
-        linear-gradient(165deg,#8c9ec9 0%,#9faed6 28%,#c7b4cd 58%,#e9bdb5 84%,#f4cbbd 100%) !important;
-    background-attachment:fixed !important;color:#0f172a !important;
-}
-.block-container,[data-testid="stAppViewBlockContainer"],[data-testid="stMainBlockContainer"]{
-    max-width:100% !important;width:100% !important;height:100vh !important;
-    padding:0 !important;margin:0 !important;overflow:hidden !important;
-}
-[data-testid="stMainBlockContainer"]>[data-testid="stVerticalBlock"],
-[data-testid="stAppViewBlockContainer"]>[data-testid="stVerticalBlock"]{
-    gap:0 !important;padding:0 !important;margin:0 !important;height:100vh !important;
-}
-[data-testid="stHorizontalBlock"]:has(>[data-testid="stColumn"] .qs-left-rail),
-[data-testid="stHorizontalBlock"]:has(>[data-testid="column"] .qs-left-rail){
-    gap:0 !important;margin:0 !important;padding:0 !important;
-    height:100vh !important;max-height:100vh !important;overflow:hidden !important;align-items:stretch !important;
-}
-[data-testid="stColumn"]:has(.qs-left-rail),[data-testid="column"]:has(.qs-left-rail){
-    background:rgba(255,255,255,.58) !important;
-    backdrop-filter:blur(24px) saturate(165%) !important;-webkit-backdrop-filter:blur(24px) saturate(165%) !important;
-    border-right:1px solid rgba(255,255,255,.82) !important;border-radius:0 !important;
-    padding:18px 16px 24px !important;height:100vh !important;max-height:100vh !important;
-    overflow-y:auto !important;overflow-x:hidden !important;
-}
-[data-testid="stColumn"]:has(.qs-right-rail),[data-testid="column"]:has(.qs-right-rail){
-    background:rgba(255,255,255,.58) !important;
-    backdrop-filter:blur(24px) saturate(165%) !important;-webkit-backdrop-filter:blur(24px) saturate(165%) !important;
-    border-left:1px solid rgba(255,255,255,.82) !important;border-radius:0 !important;
-    padding:18px 16px 24px !important;height:100vh !important;max-height:100vh !important;
-    overflow-y:auto !important;overflow-x:hidden !important;
-}
-[data-testid="stColumn"]:has(.qs-center-stage),[data-testid="column"]:has(.qs-center-stage){
-    background:transparent !important;border:none !important;border-radius:0 !important;
-    padding:0 28px 40px !important;height:100vh !important;max-height:100vh !important;
-    overflow-y:auto !important;overflow-x:hidden !important;
-}
-[data-testid="stColumn"]:has(.qs-center-stage):not(:has(.qs-tabbar)),
-[data-testid="column"]:has(.qs-center-stage):not(:has(.qs-tabbar)){
-    padding-top:22px !important;
-}
-[data-testid="stColumn"]::-webkit-scrollbar{width:7px;height:7px}
-[data-testid="stColumn"]::-webkit-scrollbar-track{background:transparent}
-[data-testid="stColumn"]::-webkit-scrollbar-thumb{background:rgba(15,23,42,.20);border-radius:999px}
-[data-testid="stColumn"]::-webkit-scrollbar-thumb:hover{background:rgba(15,23,42,.35)}
-.qs-brand-side{
-    display:flex;align-items:center;gap:8px;font-size:1.34rem;font-weight:800;letter-spacing:-.02em;
-    color:#0f172a;padding:0 4px 12px;margin-bottom:10px;border-bottom:1px solid rgba(148,163,184,.28);
-}
-.qs-rail-title{font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;
-               color:#475569 !important;margin:4px 4px 8px}
-.qs-divider{height:1px;background:rgba(148,163,184,.28);margin:12px 0}
-.qs-status-stack{display:flex;flex-direction:column;gap:6px;margin-top:14px}
-.qs-chip{font-size:11.5px;font-weight:600;padding:6px 10px;border-radius:8px;
-         background:rgba(255,255,255,.76);border:1px solid rgba(148,163,184,.35);color:#1e293b !important}
-.qs-chip.ok{border-color:rgba(34,197,94,.45);color:#166534 !important;background:rgba(240,253,244,.86)}
-.qs-chip.warn{border-color:rgba(245,158,11,.5);color:#92400e !important;background:rgba(255,251,235,.86)}
-.qs-chip.info{border-color:rgba(99,102,241,.4);color:#3730a3 !important;background:rgba(238,242,255,.86)}
-.qs-empty-box{text-align:center;padding:80px 28px;border-radius:16px;
-              background:rgba(255,255,255,.46);backdrop-filter:blur(16px);
-              border:1px dashed rgba(100,116,139,.38);margin-top:24px}
-.qs-empty-box h3{margin:0 0 8px;color:#0f172a !important;font-size:1.2rem}
-.qs-empty-box p{margin:0;color:#475569 !important;font-size:.94rem}
-.qs-file-bar{display:flex;align-items:center;justify-content:space-between;padding:9px 14px;border-radius:10px;
-             background:rgba(255,255,255,.80);border:1px solid rgba(255,255,255,.92);
-             color:#0f172a !important;font:13px ui-monospace,monospace;font-weight:600;margin-bottom:10px}
-.stMarkdown,.stMarkdown p,.stMarkdown li,[data-testid="stWidgetLabel"] p,
-h1,h2,h3,h4,h5,h6,[data-testid="stCheckbox"] label p,[data-testid="stToggle"] label p{color:#0f172a !important}
-[data-testid="stCaptionContainer"] p{color:#334155 !important}
-button[kind="secondary"],button[data-testid="stBaseButton-secondary"],[data-testid="stDownloadButton"] button{
-    background:rgba(255,255,255,.80) !important;color:#0f172a !important;
-    border:1px solid rgba(148,163,184,.45) !important;border-radius:10px !important;
-    white-space:normal !important;height:auto !important;min-height:36px !important;padding:7px 11px !important;
-}
-button[kind="secondary"] p,button[data-testid="stBaseButton-secondary"] p,
-[data-testid="stDownloadButton"] button p{
-    color:#0f172a !important;white-space:normal !important;overflow:visible !important;
-    text-overflow:unset !important;line-height:1.25 !important;
-}
-button[kind="secondary"]:hover,button[data-testid="stBaseButton-secondary"]:hover,
-[data-testid="stDownloadButton"] button:hover{
-    background:rgba(255,255,255,.96) !important;border-color:rgba(79,70,229,.5) !important;
-}
-button[kind="primary"],button[data-testid="stBaseButton-primary"]{
-    background:linear-gradient(135deg,#3b5bdb,#4f46e5) !important;color:#ffffff !important;
-    border:none !important;border-radius:10px !important;min-height:36px !important;
-    white-space:normal !important;height:auto !important;padding:7px 12px !important;
-}
-button[kind="primary"] p,button[data-testid="stBaseButton-primary"] p{
-    color:#ffffff !important;white-space:normal !important;overflow:visible !important;line-height:1.25 !important;
-}
-[data-testid="stColumn"]:has(.qs-left-rail) .stButton button,
-[data-testid="stColumn"]:has(.qs-right-rail) .stButton button{
-    justify-content:flex-start !important;text-align:left !important;
-}
-[data-testid="stColumn"]:has(.qs-center-stage) [data-testid="stHorizontalBlock"]:has(>[data-testid="stColumn"] .qs-tabbar),
-[data-testid="stColumn"]:has(.qs-center-stage) [data-testid="stHorizontalBlock"]:has(>[data-testid="column"] .qs-tabbar){
-    position:sticky !important;top:0 !important;z-index:30 !important;
-    background:rgba(255,255,255,.52) !important;backdrop-filter:blur(18px) !important;-webkit-backdrop-filter:blur(18px) !important;
-    border:1px solid rgba(255,255,255,.78) !important;border-top:none !important;
-    border-radius:0 0 12px 12px !important;padding:0 6px !important;margin:0 0 18px 0 !important;
-    gap:2px !important;align-items:stretch !important;
-}
-[data-testid="stColumn"]:has(.qs-center-stage) [data-testid="stHorizontalBlock"]:has(>[data-testid="stColumn"] .qs-tabbar) [data-testid="stVerticalBlock"]{
-    gap:0 !important;
-}
-[data-testid="stColumn"]:has(.qs-center-stage) [data-testid="stHorizontalBlock"]:has(>[data-testid="stColumn"] .qs-tabbar) .stButton button{
-    border-radius:0 !important;border:none !important;border-right:1px solid rgba(148,163,184,.25) !important;
-    background:transparent !important;color:#334155 !important;min-height:40px !important;
-    padding:6px 12px !important;font-size:12.5px !important;box-shadow:none !important;
-}
-[data-testid="stColumn"]:has(.qs-center-stage) [data-testid="stHorizontalBlock"]:has(>[data-testid="stColumn"] .qs-tabbar) .stButton button:hover{
-    background:rgba(255,255,255,.50) !important;
-}
-[data-testid="stColumn"]:has(.qs-center-stage) [data-testid="stHorizontalBlock"]:has(>[data-testid="stColumn"] .qs-tabbar) .stButton button[kind="primary"]{
-    background:rgba(255,255,255,.88) !important;color:#0f172a !important;
-    border-bottom:2px solid #4f46e5 !important;font-weight:600 !important;
-}
-[data-testid="stColumn"]:has(.qs-center-stage) [data-testid="stHorizontalBlock"]:has(>[data-testid="stColumn"] .qs-tabbar) .stButton button[kind="primary"] p{
-    color:#0f172a !important;
-}
-[data-testid="stFileUploaderDropzone"]{
-    background:rgba(255,255,255,.80) !important;border:1.5px dashed rgba(99,102,241,.45) !important;
-    border-radius:12px !important;color:#1e293b !important;
-}
-[data-testid="stFileUploaderDropzone"] span,[data-testid="stFileUploaderDropzone"] small,
-[data-testid="stFileUploaderDropzone"] div{color:#334155 !important}
-[data-testid="stFileUploaderDropzone"] button,[data-testid="stFileUploader"] button{
-    background:#ffffff !important;color:#0f172a !important;border:1px solid rgba(148,163,184,.5) !important;
-}
-[data-testid="stFileUploaderDropzone"] button *,[data-testid="stFileUploader"] button *{color:#0f172a !important}
-[data-testid="stFileUploaderDropzone"] svg{fill:#4f46e5 !important;color:#4f46e5 !important}
-[data-testid="stFileUploader"] ul,[data-testid="stFileUploader"] li,
-[data-testid="stFileUploader"] [data-testid="stFileUploaderFile"],
-[data-testid="stFileUploader"] [data-testid="stFileUploaderFile"]>div,
-[data-testid="stFileUploader"] [data-testid="stFileUploaderFileData"],
-[data-testid="stFileUploader"] [data-testid="stFileUploaderFileName"]{
-    background-color:rgba(255,255,255,.92) !important;color:#0f172a !important;
-}
-[data-testid="stFileUploader"] [data-testid="stFileUploaderFile"]{
-    border:1px solid rgba(148,163,184,.45) !important;border-radius:10px !important;padding:4px 8px !important;
-}
-[data-testid="stFileUploader"] [data-testid="stFileUploaderFile"] span,
-[data-testid="stFileUploader"] [data-testid="stFileUploaderFile"] small,
-[data-testid="stFileUploader"] [data-testid="stFileUploaderFile"] div{color:#0f172a !important}
-[data-testid="stFileUploader"] [data-testid="stFileUploaderFile"] svg{fill:#4f46e5 !important;color:#4f46e5 !important}
-[data-testid="stFileUploaderDeleteBtn"] button{
-    background:transparent !important;border:none !important;color:#475569 !important;
-}
-[data-testid="stTextArea"] textarea,[data-testid="stTextInput"] input,
-[data-baseweb="base-input"],[data-baseweb="textarea"]{
-    background:rgba(255,255,255,.86) !important;color:#0f172a !important;
-    caret-color:#0f172a !important;border-color:rgba(148,163,184,.45) !important;border-radius:10px !important;
-}
-[data-baseweb="select"]>div{
-    background:rgba(255,255,255,.86) !important;color:#0f172a !important;
-    border:1px solid rgba(148,163,184,.45) !important;border-radius:10px !important;
-}
-[data-baseweb="select"] span,[data-baseweb="select"] svg{color:#0f172a !important;fill:#0f172a !important}
-[data-baseweb="tag"]{background:rgba(79,70,229,.14) !important;color:#1e1b4b !important}
-[data-baseweb="tag"] span{color:#1e1b4b !important}
-[data-baseweb="popover"],ul[role="listbox"]{background:rgba(255,255,255,.98) !important;color:#0f172a !important}
-li[role="option"],li[role="option"] *{color:#0f172a !important}
-[data-testid="stExpander"] details{
-    background:rgba(255,255,255,.68) !important;border:1px solid rgba(255,255,255,.88) !important;
-    border-radius:12px !important;
-}
-[data-testid="stExpander"] summary,[data-testid="stExpander"] summary *{
-    color:#0f172a !important;background:transparent !important;
-}
-[data-testid="stCode"],[data-testid="stCode"] pre{
-    background:rgba(255,255,255,.86) !important;color:#0f172a !important;
-    border:1px solid rgba(148,163,184,.35) !important;border-radius:10px !important;
-}
-[data-testid="stCode"] code,[data-testid="stCode"] span{color:#0f172a !important}
-[data-testid="stAlert"]{
-    background:rgba(255,255,255,.82) !important;border-radius:12px !important;color:#0f172a !important;
-}
-[data-testid="stAlert"] p,[data-testid="stAlert"] *{color:#0f172a !important}
-[data-testid="stMetric"]{
-    background:rgba(255,255,255,.76) !important;backdrop-filter:blur(12px);
-    border:1px solid rgba(255,255,255,.92) !important;border-radius:12px;padding:13px 15px;
-}
-[data-testid="stMetricLabel"],[data-testid="stMetricLabel"] p{color:#475569 !important}
-[data-testid="stMetricValue"]{color:#0f172a !important}
-[data-testid="stMetricDelta"]{color:#0d9488 !important}
-[data-testid="stTabs"] [role="tab"]{color:#334155 !important}
-[data-testid="stTabs"] [aria-selected="true"]{color:#3b5bdb !important;font-weight:700 !important}
-[data-baseweb="tab-highlight"]{background-color:#4f46e5 !important}
-[data-baseweb="tab-border"]{background-color:rgba(148,163,184,.35) !important}
-[data-testid="stTable"] table,[data-testid="stTable"] th,[data-testid="stTable"] td{
-    background:rgba(255,255,255,.78) !important;color:#0f172a !important;border-color:rgba(148,163,184,.3) !important;
-}
-.qs-card{border:1px solid rgba(148,163,184,.35);border-left:4px solid #60a5fa;border-radius:12px;
-         padding:12px 16px;margin:8px 0;background:rgba(255,255,255,.80);backdrop-filter:blur(8px)}
-.qs-card.high,.qs-card.critical{border-left-color:#ef4444;background:rgba(254,242,242,.88)}
-.qs-card.medium{border-left-color:#f59e0b;background:rgba(255,251,235,.88)}
-.qs-card.ok{border-left-color:#22c55e;background:rgba(240,253,244,.88)}
-.qs-card-head{font-weight:600;margin-bottom:6px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;color:#0f172a}
-.qs-pill{font-size:11px;padding:2px 8px;border-radius:999px;font-weight:600;background:rgba(148,163,184,.2);color:#1e293b}
-.qs-pill.high,.qs-pill.critical{background:rgba(239,68,68,.18);color:#dc2626}
-.qs-pill.medium{background:rgba(245,158,11,.18);color:#b45309}
-.qs-pill.ok{background:rgba(34,197,94,.18);color:#15803d}
-.qs-card p{margin:4px 0;font-size:14px;line-height:1.5;color:#1e293b}
-</style>"""
+APP_NAME = "Code Quality Studio"
+ASSETS = Path(__file__).resolve().parent / "assets"
 
 KEPT_STATE = (
     "hy_after", "hy_cases", "llm_key", "llm_provider", "llm_model_name", "llm_live", "llm_consent",
@@ -370,7 +156,6 @@ BADGE_COLOR = {"ok": "green", "warn": "orange", "fail": "red", "na": "gray"}
 BADGE_MARK = {"ok": "✓", "warn": "!", "fail": "✗", "na": "–"}
 DEFAULT_CASES = '[{"etiket": "tipik", "args": [10], "kwargs": {}}]'
 SPINNER_TEXT = "Çalışıyor (Docker modunda ilk çalıştırmada imaj indirilebilir)..."
-VERDICT_TAG = {"onayla": "LLM onayladı", "yanlis_pozitif": "LLM eledi", "baglama_bagli": "bağlama bağlı"}
 STATUS_TR = {"ast_overlap": "AST ile örtüşüyor", "unverified": "Doğrulanmadı (öneri)"}
 MODE_DOCKER = "Docker (izole, önerilen)"
 MODE_LOCAL = "Yerel yedek (izole değil, yalnızca güvendiğiniz kod)"
@@ -430,7 +215,7 @@ def _impact_tables(effect: dict) -> None:
     for key, title in (("resolved_rules", "Çözülen bulgular"), ("introduced_rules", "Yeni bulgular")):
         if effect[key]:
             st.markdown(f"**{title}**")
-            st.dataframe(effect[key], hide_index=True, use_container_width=True)
+            st.dataframe(effect[key], hide_index=True, width="stretch")
 
 
 def _impact_downloads(before: str, after: str, effect: dict) -> None:
@@ -484,7 +269,8 @@ def _patch_panel(source: str, patches: list[dict]) -> str | None:
 
 
 def _load_editor() -> str:
-    upload = st.file_uploader(".py dosyası yükle", type=["py"], key="source_upload")
+    upload = st.file_uploader(".py dosyası yükle (en fazla 250 KB) veya kodu aşağıya yapıştır", type=["py"],
+                              key="source_upload")
     if upload is not None:
         signature = (upload.name, upload.size)
         if st.session_state.get("upload_signature") != signature:
@@ -493,7 +279,7 @@ def _load_editor() -> str:
                 st.session_state["editor"] = text
                 st.session_state["upload_signature"] = signature
     st.session_state.setdefault("editor", EXAMPLE)
-    return st.text_area("Python kaynak kodu", key="editor", height=280)
+    return st.text_area("Python kaynak kodu", key="editor", height=300)
 
 
 def _run_analysis(code: str) -> bool:
@@ -507,42 +293,32 @@ def _run_analysis(code: str) -> bool:
     return True
 
 
-def _summary_metrics(result) -> None:
-    metrics = result.metrics
-    cols = st.columns(5)
-    cols[0].metric("Bulgu", len(result.findings))
-    cols[1].metric("Sezgisel skor", metrics["score"])
-    cols[2].metric("Karmaşıklık (maks.)", metrics["complexity_max_function"])
-    cols[3].metric("YZ göstergesi / 100", metrics["ai_indicators_per_100_lines"])
-    cols[4].metric("Bastırılan (noqa)", result.suppressed)
-
-
 def _current_code() -> str:
     return st.session_state.get("snapshot") or st.session_state.get("editor", EXAMPLE)
 
 
 def _static_tree(code: str, findings: list[dict]) -> None:
-    st.markdown("#### 1) Kod → AST ağacı")
+    st.markdown("##### Kod → AST ağacı")
     only_flagged = st.checkbox("Yalnızca bulgu çıkan düğümler", value=True, key="ast_only")
     st.code(tree_text(code, findings, only_flagged=only_flagged), language=None)
 
 
 def _static_findings(code: str, findings: list[dict]) -> None:
-    st.markdown("#### 2) Düğüm eşleşmeleri")
+    st.markdown("##### Düğüm eşleşmeleri")
     if findings:
-        st.dataframe(finding_nodes(code, findings), hide_index=True, use_container_width=True)
-        st.markdown("#### 3) Kategori dağılımı")
+        st.dataframe(finding_nodes(code, findings), hide_index=True, width="stretch")
+        st.markdown("##### Kategori dağılımı")
         st.bar_chart(pd.Series(category_counts(findings), name="Bulgu"))
     else:
         st.success("Bu kodda bulgu çıkmadı.")
 
 
 def _static_catalog(findings: list[dict]) -> None:
-    st.markdown("#### 4) Kural kataloğu")
+    st.markdown("##### Kural kataloğu")
     rows = rule_table(findings)
     only_hits = st.checkbox("Yalnızca tetiklenen kurallar", value=False, key="catalog_hits")
     shown = [r for r in rows if r["Bu kodda"] > 0] if only_hits else rows
-    st.dataframe(shown, hide_index=True, use_container_width=True)
+    st.dataframe(shown, hide_index=True, width="stretch")
 
 
 def _static_tab() -> None:
@@ -787,7 +563,6 @@ def _open_code_tab(path: str) -> None:
         tabs.append(path)
     st.session_state["open_code_tabs"] = tabs
     st.session_state["active_center_tab"] = path
-    st.session_state["active_page"] = "proj_zip"
 
 
 def _close_code_tab(path: str) -> None:
@@ -809,11 +584,10 @@ def _render_tree_file(name: str, full_path: str, index: dict, depth: int) -> Non
     meta = index["files"][full_path]
     non_ai = sum(1 for f in meta["findings"] if f["category"] != "AI Pattern")
     badge = f" · {non_ai}" if non_ai else ""
-    is_active = (st.session_state.get("active_page") == "proj_zip"
-                 and st.session_state.get("active_center_tab") == full_path)
+    is_active = st.session_state.get("active_center_tab") == full_path
     box = _tree_container(depth)
     if box.button(f"🐍 {name}{badge}", key=f"tree_f_{full_path}",
-                  type="primary" if is_active else "secondary", use_container_width=True):
+                  type="primary" if is_active else "secondary", width="stretch"):
         _open_code_tab(full_path)
         st.rerun()
 
@@ -823,7 +597,7 @@ def _render_tree_dir(folder: str, sub: dict, index: dict, depth: int, prefix: st
     collapsed = set(st.session_state.get("proj_collapsed_dirs", set()))
     expanded = key not in collapsed
     box = _tree_container(depth)
-    if box.button(f"{'▾' if expanded else '▸'} 📁 {folder}", key=f"tree_d_{key}", use_container_width=True):
+    if box.button(f"{'▾' if expanded else '▸'} 📁 {folder}", key=f"tree_d_{key}", width="stretch"):
         if expanded:
             collapsed.add(key)
         else:
@@ -841,9 +615,8 @@ def _render_tree_node(node: dict, index: dict, depth: int = 0, prefix: str = "")
         _render_tree_file(name, full_path, index, depth)
 
 
-def _left_project_sidebar() -> None:
-    st.markdown('<div class="qs-left-rail qs-brand-side">◈ Aatron</div>'
-                '<div class="qs-rail-title">Explorer · Proje ZIP</div>', unsafe_allow_html=True)
+def _project_explorer() -> None:
+    st.markdown('<div class="qs-rail-title">Proje (ZIP)</div>', unsafe_allow_html=True)
     archive = st.file_uploader("Proje ZIP dosyası", type=["zip"], key="project_zip", label_visibility="collapsed")
     if archive is not None:
         sig = (archive.name, archive.size)
@@ -853,85 +626,40 @@ def _left_project_sidebar() -> None:
                 st.session_state["proj_zip_sig"] = sig
             except ValueError as exc:
                 st.error(str(exc))
-    if st.button("Projeyi tara", disabled=archive is None, key="proj_scan_btn", use_container_width=True) and archive:
-        try:
-            _set_project_files(scan_archive(archive.getvalue()))
-        except ValueError as exc:
-            st.error(str(exc))
-    if st.button("Hazır çok dosyalı örnek projeyi yükle", key="proj_demo_btn", use_container_width=True):
+    if st.button("Örnek projeyi yükle", key="proj_demo_btn", width="stretch"):
         _set_project_files(_demo_project_entries())
         st.rerun()
     index = st.session_state.get("proj_index")
     if not index:
         return
-    st.markdown('<div class="qs-divider"></div><div class="qs-rail-title">Dosya Yapısı</div>', unsafe_allow_html=True)
+    st.markdown('<div class="qs-rail-title" style="margin-top:18px">Dosyalar</div>', unsafe_allow_html=True)
     _render_tree_node(_build_file_tree(list(index["files"])), index)
 
 
-# --------------------------------------------------------------------------- Sağ Bar (Sayfa Navigasyonu)
+# --------------------------------------------------------------------------- Sayfa başlığı ve durum rozetleri
 
-def _nav_button(label: str, page_id: str, indent: bool = False) -> None:
-    active = st.session_state.get("active_page", "proj_zip") == page_id
-    target = st
-    if indent:
-        _, target = st.columns([0.1, 0.9])
-    if target.button(label, key=f"nav_{page_id}", type="primary" if active else "secondary", use_container_width=True):
-        st.session_state["active_page"] = page_id
-        st.rerun()
-
-
-def _nav_group(label: str, state_key: str, items: list[tuple[str, str]]) -> None:
-    expanded = st.session_state.get(state_key, False)
-    arrow = "▾" if expanded else "▸"
-    if st.button(f"{arrow} {label}", key=f"grp_{state_key}", use_container_width=True):
-        st.session_state[state_key] = not expanded
-        st.rerun()
-    if expanded:
-        for item_label, page_id in items:
-            _nav_button(item_label, page_id, indent=True)
-
-
-def _right_status_footer() -> None:
+def _status_chips() -> str:
     status = docker_status()
-    dyn_cls = "ok" if status["daemon"] else "warn"
-    dyn_txt = "Dinamik: Docker hazır" if status["daemon"] else ("Dinamik: Docker kapalı" if status["cli"] else "Dinamik: Yerel yedek")
+    if status["daemon"]:
+        dyn = ("ok", "Docker hazır")
+    else:
+        dyn = ("warn", "Docker kapalı") if status["cli"] else ("off", "Docker yok · yerel mod")
     settings = _llm_settings()
-    llm_cls = "ok" if settings.resolved_key() else "info"
-    llm_txt = f"LLM: {settings.provider}" if settings.resolved_key() else "LLM: Anahtar yok"
-    st.markdown(
-        '<div class="qs-divider"></div><div class="qs-status-stack">'
-        '<span class="qs-chip ok">Statik: AST hazır</span>'
-        f'<span class="qs-chip {dyn_cls}">{escape(dyn_txt)}</span>'
-        f'<span class="qs-chip {llm_cls}">{escape(llm_txt)}</span>'
-        '</div>',
-        unsafe_allow_html=True,
-    )
+    llm_chip = ("ok", f"LLM: {settings.provider}") if settings.resolved_key() else ("off", "LLM anahtarı yok")
+    chips = [("ok", "Statik analiz hazır"), dyn, llm_chip]
+    return "".join(f'<span class="qs-chip {cls}">{escape(text)}</span>' for cls, text in chips)
 
 
-def _right_nav_sidebar() -> None:
-    st.markdown('<div class="qs-right-rail qs-rail-title">Sayfalar</div>', unsafe_allow_html=True)
-    st.session_state.setdefault("active_page", "proj_zip")
-    st.session_state.setdefault("nav_exp_proj", True)
-    st.session_state.setdefault("nav_exp_guide", False)
-    _nav_group("Proje ve Değerlendirme", "nav_exp_proj", [
-        ("Proje (ZIP)", "proj_zip"),
-        ("İnsan vs YZ", "proj_ai_cmp"),
-        ("Kural Değerlendirmesi", "proj_eval"),
-    ])
-    _nav_button("Hibrit İnceleme", "hybrid")
-    _nav_group("Katmanlar ve Sunum Rehberi", "nav_exp_guide", [
-        ("Sunum rehberi", "guide_info"),
-        ("Statik katman", "guide_static"),
-        ("Dinamik katman (elle ölçüm)", "guide_dynamic"),
-        ("LLM katmanı", "guide_llm"),
-    ])
-    _right_status_footer()
+def _page_header(eyebrow: str, title: str, text: str) -> None:
+    st.markdown(f'<div class="qs-hero"><div><div class="qs-eyebrow">{escape(eyebrow)}</div>'
+                f'<h1>{escape(title)}</h1><p>{escape(text)}</p></div>'
+                f'<div class="qs-status">{_status_chips()}</div></div>', unsafe_allow_html=True)
 
 
 # --------------------------------------------------------------------------- Proje Hibrit İnceleme (Çok Dosyalı)
 
 def _project_map_section(files: list[dict], index: dict) -> None:
-    st.markdown("#### 1) Proje Haritası ve Statik AST Özeti")
+    st.markdown("##### Proje Haritası ve Statik AST Özeti")
     summary = project_summary(files)
     cols = st.columns(5)
     cols[0].metric("İncelenen dosya", f"{summary['analyzed_files']}/{summary['files']}")
@@ -945,17 +673,17 @@ def _project_map_section(files: list[dict], index: dict) -> None:
         if index["edges"]:
             with st.expander("Bağlantı tablosu", expanded=False):
                 st.dataframe([{"Kaynak": e["from"], "Hedef": e["to"], "Semboller": ", ".join(e["symbols"])}
-                              for e in index["edges"]], hide_index=True, use_container_width=True)
+                              for e in index["edges"]], hide_index=True, width="stretch")
     with t2:
         rows = [{"Dosya": m["path"], "Satır": m["lines"], "Skor": m["score"] or "–",
                  "Bulgu": len([f for f in m["findings"] if f["category"] != "AI Pattern"]),
                  "Fonksiyon": len(m["functions"]), "Sınıf": len(m["classes"])}
                 for m in index["files"].values()]
-        st.dataframe(rows, hide_index=True, use_container_width=True)
+        st.dataframe(rows, hide_index=True, width="stretch")
     with t3:
         st.dataframe([{"Dosya": f["file"], "Satır": f["line"], "Kural": f["rule"],
                        "Kategori": _category_tr(f["category"]), "Önem": _severity_tr(f["severity"]),
-                       "Bulgu": f["message"]} for f in summary["findings"]], hide_index=True, use_container_width=True)
+                       "Bulgu": f["message"]} for f in summary["findings"]], hide_index=True, width="stretch")
     entries = analyzed(files)
     d1, d2, _ = st.columns([1, 1, 3])
     d1.download_button("SARIF indir", to_sarif(entries), file_name="results.sarif.json", key="proj_sarif")
@@ -1027,7 +755,7 @@ def _project_agent_results(review: dict) -> None:
         if trace:
             st.dataframe([{"Tur": t["turn"], "Araç": t["tool"], "Parametre": json.dumps(t["input"], ensure_ascii=False),
                            "Durum": "Hata" if t["error"] else "OK"} for t in trace],
-                         hide_index=True, use_container_width=True)
+                         hide_index=True, width="stretch")
     cross = data.get("capraz_bulgular") or []
     if cross:
         st.markdown("##### Çapraz dosya bulguları")
@@ -1039,7 +767,7 @@ def _project_agent_results(review: dict) -> None:
 
 
 def _project_agent_section(files: list[dict], index: dict) -> dict | None:
-    st.markdown("#### 2) Claude Proje Ajanı (Dinamik İnceleme)")
+    st.markdown("##### Claude Proje Ajanı (Dinamik İnceleme)")
     settings, live, max_turns = _project_llm_settings()
     has_key = bool(settings.resolved_key())
     if not has_key:
@@ -1066,7 +794,7 @@ def _project_patches_section(index: dict, review: dict | None) -> tuple[list[dic
     patches = (review or {}).get("data", {}).get("yamalar") or []
     if not patches:
         return [], None
-    st.markdown("#### 3) Çok Dosyalı Öneriler ve Statik Sözleşme Kontrolü")
+    st.markdown("##### Çok Dosyalı Öneriler ve Statik Sözleşme Kontrolü")
     selected = []
     for i, patch in enumerate(patches):
         label = f"{patch['path']} ({len(patch['degisiklikler'])} değişiklik)"
@@ -1117,13 +845,13 @@ def _show_project_dyn_result(dyn: dict | None) -> None:
         c3.metric("Hız oranı", f"{info['speedup']:.2f}×" if info.get("speedup") else "–")
     if dyn.get("coverage"):
         st.dataframe([{"Dosya": k, "Çalışan satır": v} for k, v in dyn["coverage"].items()],
-                     hide_index=True, use_container_width=True)
+                     hide_index=True, width="stretch")
 
 
 def _project_dynamic_section(index: dict, selected: list[dict], check: dict | None) -> None:
     if not selected:
         return
-    st.markdown("#### 4) Dinamik Proje Doğrulaması ve Karar Kartı")
+    st.markdown("##### Dinamik Proje Doğrulaması ve Karar Kartı")
     if index["test_files"]:
         st.success(f"Test dosyaları: {', '.join(index['test_files'])}")
     st.session_state.setdefault("proj_cases", "[]")
@@ -1166,7 +894,7 @@ def _render_tab_row(chunk: list[str], active_tab: str, include_home: bool) -> No
     if include_home:
         cols[0].markdown('<div class="qs-tabbar"></div>', unsafe_allow_html=True)
         if cols[0].button("◈ Proje Özeti", key="vstab_home",
-                          type="primary" if active_tab == "__home__" else "secondary", use_container_width=True):
+                          type="primary" if active_tab == "__home__" else "secondary", width="stretch"):
             st.session_state["active_center_tab"] = "__home__"
             st.rerun()
         idx = 1
@@ -1174,10 +902,10 @@ def _render_tab_row(chunk: list[str], active_tab: str, include_home: bool) -> No
         name = path.rsplit("/", 1)[-1]
         is_active = active_tab == path
         if cols[idx].button(f"🐍 {name}", key=f"vstab_open_{path}",
-                            type="primary" if is_active else "secondary", use_container_width=True):
+                            type="primary" if is_active else "secondary", width="stretch"):
             st.session_state["active_center_tab"] = path
             st.rerun()
-        if cols[idx + 1].button("✕", key=f"vstab_close_{path}", use_container_width=True):
+        if cols[idx + 1].button("✕", key=f"vstab_close_{path}", width="stretch"):
             _close_code_tab(path)
             st.rerun()
         idx += 2
@@ -1213,20 +941,26 @@ def _render_open_file_view(path: str, index: dict) -> None:
         with st.expander(f"Dosya bulguları ({len(findings)})", expanded=False):
             st.dataframe([{"Satır": f["line"], "Kural": f["rule"], "Kategori": _category_tr(f["category"]),
                            "Önem": _severity_tr(f["severity"]), "Bulgu": f["message"]} for f in findings],
-                         hide_index=True, use_container_width=True)
+                         hide_index=True, width="stretch")
 
 
 def _project_tab() -> None:
+    _page_header("Çok dosyalı inceleme", "Proje incelemesi",
+                 "Bir .zip projesi yükleyin: dosyalar arası bağımlılıklar, çapraz dosya bulguları ve "
+                 "çok dosyalı düzeltme önerileri tek ekranda.")
+    explorer, content = st.columns([1, 3.2], gap="large")
+    with explorer:
+        _project_explorer()
+    with content:
+        _project_content()
+
+
+def _project_content() -> None:
     files = st.session_state.get("proj_files")
     index = st.session_state.get("proj_index")
     if not files or not index:
-        st.markdown(
-            '<div class="qs-empty-box">'
-            '<h3>◈ Aatron · Proje ve Değerlendirme</h3>'
-            '<p>Sol panelden bir .zip projesi yükleyin veya örnek projeyi açın.</p>'
-            '</div>',
-            unsafe_allow_html=True,
-        )
+        st.markdown('<div class="qs-empty"><h3>Henüz proje yok</h3>'
+                    '<p>Soldan bir .zip yükleyin veya örnek projeyi açın.</p></div>', unsafe_allow_html=True)
         return
     active = _render_vscode_tabs(index)
     if active != "__home__":
@@ -1261,7 +995,7 @@ def _label_summary(result: dict) -> None:
              "mean_ai_indicator_density": "Ort. YZ göstergesi yoğunluğu"}
     st.markdown("**Etiket özeti**")
     st.dataframe([{"Etiket": k, **{names.get(n, n): v for n, v in s.items() if n != "category_counts"}}
-                  for k, s in result["labels"].items()], hide_index=True, use_container_width=True)
+                  for k, s in result["labels"].items()], hide_index=True, width="stretch")
 
 
 def _load_pair_example() -> None:
@@ -1282,7 +1016,7 @@ def _render_authorship_signals(title: str, info: dict) -> None:
     if info["aip_findings"]:
         with st.expander(f"Tetiklenen AIP kuralları ({len(info['aip_findings'])})"):
             st.dataframe([{"Satır": f["line"], "Kural": f["rule"], "Açıklama": f["message"]}
-                          for f in info["aip_findings"]], hide_index=True, use_container_width=True)
+                          for f in info["aip_findings"]], hide_index=True, width="stretch")
 
 
 def _pair_compare_result(cmp: dict) -> None:
@@ -1299,7 +1033,7 @@ def _pair_compare_result(cmp: dict) -> None:
          "Kod B": cmp["second"]["features"]["avg_identifier_length"]},
     ]).set_index("Ölçüt")
     st.bar_chart(chart_df)
-    st.dataframe(cmp["feature_rows"], hide_index=True, use_container_width=True)
+    st.dataframe(cmp["feature_rows"], hide_index=True, width="stretch")
     sig_left, sig_right = st.columns(2)
     with sig_left:
         _render_authorship_signals("Kod A Sinyalleri", cmp["first"])
@@ -1335,7 +1069,7 @@ def _show_csv_results(samples) -> None:
     _label_summary(result)
     for pair in result["comparisons"]:
         st.markdown(f"**{pair['a']} ve {pair['b']}** (n = {pair['n_a']} / {pair['n_b']})")
-        st.dataframe(_comparison_rows(pair), hide_index=True, use_container_width=True)
+        st.dataframe(_comparison_rows(pair), hide_index=True, width="stretch")
         st.caption(f"Fisher exact p: {pair['syntax_error_fisher_p']}")
     det_eval = evaluate_authorship_dataset(samples)
     bm = det_eval["binary_metrics"]
@@ -1350,6 +1084,9 @@ def _show_csv_results(samples) -> None:
 
 
 def _dataset_tab() -> None:
+    _page_header("Karşılaştırmalı değerlendirme", "İnsan ve YZ kodu",
+                 "İki kodu yan yana karşılaştırın veya etiketli bir veri setinde insan ve YZ kodunun sorun "
+                 "profillerini istatistiksel olarak sınayın (Mann-Whitney U, Cliff's delta, Fisher).")
     t1, t2 = st.tabs(["İki Kodu Karşılaştır (İnsan vs YZ)", "Toplu Veri Seti (CSV)"])
     with t1:
         _pair_compare_tab()
@@ -1375,8 +1112,9 @@ def _dataset_tab() -> None:
 
 
 def _evaluation_tab() -> None:
-    st.subheader("Kural Değerlendirmesi")
-    if not st.button("Kural değerlendirmesini çalıştır"):
+    _page_header("Ölçülebilir doğruluk", "Kural değerlendirmesi",
+                 "Elle etiketlenmiş kod parçaları üzerinde her kuralın precision, recall ve F1 değerleri.")
+    if not st.button("Değerlendirmeyi çalıştır", type="primary"):
         return
     report = evaluate()
     micro = report["micro"]
@@ -1386,9 +1124,9 @@ def _evaluation_tab() -> None:
     cols[2].metric("Recall", micro["recall"])
     cols[3].metric("F1", micro["f1"])
     st.dataframe([{"kural": rule, **row} for rule, row in report["rules"].items()],
-                 hide_index=True, use_container_width=True)
+                 hide_index=True, width="stretch")
     if report["mismatches"]:
-        st.dataframe(report["mismatches"], hide_index=True, use_container_width=True)
+        st.dataframe(report["mismatches"], hide_index=True, width="stretch")
 
 
 # --------------------------------------------------------------------------- Hibrit İnceleme (Tek Dosya)
@@ -1422,18 +1160,16 @@ def _llm_note_block(card: dict) -> None:
     st.info(text)
 
 
-def _hybrid_card(card: dict) -> None:
+def _hybrid_card(card: dict, code: str, patches: list[dict]) -> None:
     f = card["finding"]
-    tag = f" · {VERDICT_TAG[card['verdict']]}" if card["verdict"] else ""
-    title = (f"{hybrid.card_marker(card)} {_severity_tr(f['severity']).upper()} · {f['rule']} · S{f['line']} · "
-             f"{f['message']}{tag}")
-    with st.expander(title):
-        cwe = f" · {f['cwe']}" if f.get("cwe") else ""
-        st.write(f"**{_category_tr(f['category'])}** · güven: {CONFIDENCE_TR.get(f['confidence'], f['confidence'])}{cwe}")
-        st.write("**Neden:**", f["why"])
-        st.write("**Düzeltme:**", f["fix"])
-        _llm_note_block(card)
-        _badge_lines(card["badges"])
+    with st.container(border=True):
+        st.html(reviewcard.card(code, f, card["verdict"], reviewcard.patch_for(f, patches)))
+        if card["note"] or card["badges"]:
+            with st.expander("Doğrulama kanıtları ve LLM notu"):
+                st.caption(f"Güven: {CONFIDENCE_TR.get(f['confidence'], f['confidence'])} · kaynak: "
+                           f"{LAYER_LABEL.get(f.get('source', 'AST'), f.get('source', 'AST'))}")
+                _llm_note_block(card)
+                _badge_lines(card["badges"])
 
 
 def _llm_code_view(code: str, findings: list[dict], cards: list[dict], review: dict) -> None:
@@ -1445,10 +1181,11 @@ def _llm_code_view(code: str, findings: list[dict], cards: list[dict], review: d
     components.html(render_code(code, findings, annotations=notes), height=height, scrolling=True)
 
 
-def _hybrid_cards(cards: list[dict]) -> None:
+def _hybrid_cards(cards: list[dict], code: str) -> None:
     if not cards:
-        st.success("Bulgu çıkmadı.")
+        st.success("Bulgu çıkmadı. Kod, kural kataloğundaki hiçbir sorunu tetiklemedi.")
         return
+    patches = st.session_state.get("patches") or []
     categories = sorted({c["finding"]["category"] for c in cards})
     left, right = st.columns(2)
     chosen_categories = left.multiselect("Kategoriler", categories, default=categories, format_func=_category_tr)
@@ -1457,14 +1194,16 @@ def _hybrid_cards(cards: list[dict]) -> None:
     show_eliminated = st.checkbox("Elenen bulguları göster", key="hy_show_elim")
     visible = [c for c in cards if c["finding"]["category"] in chosen_categories
                and c["finding"]["severity"] in chosen_severities]
+    order = {s: i for i, s in enumerate(SEVERITIES)}
+    visible.sort(key=lambda c: (order.get(c["finding"]["severity"], 9), c["finding"]["line"]))
     for card in visible:
         if card["verdict"] != "yanlis_pozitif":
-            _hybrid_card(card)
+            _hybrid_card(card, code, patches)
     eliminated = [c for c in visible if c["verdict"] == "yanlis_pozitif"]
     if eliminated and show_eliminated:
         st.markdown("##### Elenen bulgular")
         for card in eliminated:
-            _hybrid_card(card)
+            _hybrid_card(card, code, patches)
 
 
 def _verdict_overview(cards: list[dict], result) -> None:
@@ -1488,15 +1227,17 @@ def _hybrid_extra_issues(review: dict) -> None:
     st.dataframe([{"Satır": r["line"], "Kategori": _category_tr(r["category"]), "Başlık": r["title"],
                    "Neden": r["why"], "Öneri": r["fix"], "Durum": STATUS_TR[r["status"]],
                    "Örtüşen kural": ", ".join(r["ast_rules"])} for r in extras],
-                 hide_index=True, use_container_width=True)
+                 hide_index=True, width="stretch")
 
 
 def _hybrid_analysis():
-    st.markdown("#### 1) Statik analiz: AST bulguları")
     code = _load_editor()
-    live = st.toggle("Canlı analiz", value=True, key="live_analysis")
+    left, right = st.columns([1, 3])
+    clicked = left.button("İncelemeyi başlat", type="primary", width="stretch")
+    live = right.toggle("Kod değiştikçe yeniden incele", value=True, key="live_analysis")
     stale = "snapshot" in st.session_state and st.session_state["snapshot"] != code
-    if (st.button("Kodu analiz et", type="primary") or (live and stale)) and not _run_analysis(code):
+    first = "snapshot" not in st.session_state
+    if (clicked or first or (live and stale)) and not _run_analysis(code):
         return code, None
     result = st.session_state.get("result")
     if result is None:
@@ -1508,16 +1249,24 @@ def _hybrid_analysis():
     return snapshot, result
 
 
-def _ast_section(snapshot: str, result) -> None:
-    _summary_metrics(result)
+def _review_summary(snapshot: str, result) -> None:
+    defects = [f for f in result.issues if f["category"] != "AI Pattern"]
+    st.html(reviewcard.stats(defects, result.metrics["score"]))
     authorship = analyze_authorship(snapshot)
-    if authorship["valid"]:
-        st.caption(f"YZ Benzerlik İndeksi: **%{authorship['ai_score']}** — {authorship['verdict_tr']}")
+    ai_count = len(result.issues) - len(defects)
+    note = (f"YZ benzerlik indeksi <b>%{authorship['ai_score']}</b> ({escape(authorship['verdict_tr'])}) · "
+            if authorship["valid"] else "")
+    st.markdown(f'<div class="qs-note">{note}YZ kalıbı göstergesi <b>{ai_count}</b> · '
+                f'en yüksek karmaşıklık <b>{result.metrics["complexity_max_function"]}</b> · '
+                f'noqa ile bastırılan <b>{result.suppressed}</b></div>', unsafe_allow_html=True)
+
+
+def _ast_section(snapshot: str, result) -> None:
     _code_viewer(snapshot, result.issues, key_prefix="hy")
     if result.findings:
         st.dataframe([{"Satır": f["line"], "Kural": f["rule"], "Kategori": _category_tr(f["category"]),
                        "Önem": _severity_tr(f["severity"]), "Bulgu": f["message"]} for f in result.issues],
-                     hide_index=True, use_container_width=True)
+                     hide_index=True, width="stretch")
 
 
 def _hybrid_run(code: str, findings: list[dict], settings: llm.Settings, live: bool) -> bool:
@@ -1570,7 +1319,7 @@ def _check_table(check: dict) -> None:
 
 
 def _hybrid_compare(snapshot: str, after: str, check: dict | None, review) -> None:
-    st.markdown("#### 3) Önerileri uygula: Önce | Sonra")
+    st.markdown("##### Önerileri uygula: Önce | Sonra")
     _quick_patches(snapshot)
     st.session_state.setdefault("hy_after", "")
     left, right = st.columns(2)
@@ -1632,7 +1381,7 @@ def _case_rows(result: dict) -> list[dict]:
 def _hybrid_bench_result(stored: dict) -> None:
     result = stored["result"]
     if result.get("cases"):
-        st.dataframe(_case_rows(result), hide_index=True, use_container_width=True)
+        st.dataframe(_case_rows(result), hide_index=True, width="stretch")
     if not result.get("ok"):
         st.error(result.get("error", "Ölçüm başarısız"))
         return
@@ -1642,7 +1391,7 @@ def _hybrid_bench_result(stored: dict) -> None:
                        "Sonra (ms)": round(f["after_ms"], 4),
                        "Hız oranı": f"{f['speedup']:.2f}×" if f["speedup"] else "–",
                        "Sonuç": "daha hızlı" if f["faster"] else ("YAVAŞ" if f["slower"] else "benzer")}
-                      for f in speeds], hide_index=True, use_container_width=True)
+                      for f in speeds], hide_index=True, width="stretch")
 
 
 def _hybrid_mode_and_consent() -> tuple[str, bool]:
@@ -1667,7 +1416,7 @@ def _coverage_box(snapshot: str, after: str, cases: list[dict], default_function
 
 
 def _hybrid_measure(snapshot: str, after: str, review) -> None:
-    st.markdown("#### 4) Dinamik analiz: çalıştırarak ölç")
+    st.markdown("##### Dinamik analiz: çalıştırarak ölç")
     if not after.strip():
         return
     info = hybrid.measurability(snapshot, after)
@@ -1701,7 +1450,7 @@ def _hybrid_measure(snapshot: str, after: str, review) -> None:
 
 def _hybrid_verdict(code: str, after: str, cards: list[dict], check: dict | None, dyn: dict | None,
                     review=None) -> None:
-    st.markdown("#### 5) Karar kartı")
+    st.markdown("##### Karar kartı")
     allow_change = st.checkbox("Çıktı değişikliği bekleniyor", key="hy_allow_change")
     perf = hybrid.performance_functions(code, [c["finding"] for c in cards])
     verdict = hybrid.overall_verdict(check, dyn, allow_change, sources=(code, after) if after.strip() else None,
@@ -1778,57 +1527,115 @@ def _hybrid_tab() -> None:
     pending = st.session_state.pop("hy_pending_after", None)
     if pending is not None:
         st.session_state["hy_after"], st.session_state["hy_after_for"] = pending
-    st.subheader("Hibrit İnceleme")
+    _page_header("Kod incelemesi", "Kodunu incele",
+                 "Python kodunu yapıştır veya yükle. Statik analiz (AST) sorunları bulur, isteğe bağlı LLM katmanı "
+                 "doğrular ve açıklar; her bulgu neden sorun olduğu ve nasıl düzeltileceğiyle gelir.")
     snapshot, result = _hybrid_analysis()
     if result is None:
         return
-    _ast_section(snapshot, result)
+    _review_summary(snapshot, result)
     findings = result.issues
-    st.markdown("#### 2) LLM doğrulama ve açıklama")
-    settings, live = _llm_connection()
-    review = _llm_fresh("hy_review", snapshot)
-    ready = _hybrid_llm_step(snapshot, findings, settings, live, review)
+    t_findings, t_code, t_llm, t_fix = st.tabs(["Bulgular", "Kod görünümü", "LLM doğrulama", "Düzelt ve ölç"])
+    with t_llm:
+        settings, live = _llm_connection()
+        review = _llm_fresh("hy_review", snapshot)
+        ready = _hybrid_llm_step(snapshot, findings, settings, live, review)
+        if review:
+            _hybrid_extra_issues(review)
     st.session_state.setdefault("hy_after", "")
     after = st.session_state["hy_after"]
     check = llm.verify_fix(snapshot, after) if after.strip() else None
-    dyn = _hybrid_dynamic(snapshot, after)
+    with t_fix:
+        dyn = _hybrid_dynamic(snapshot, after)
     after_findings = hybrid.after_findings_of(after) if check else None
     cards = hybrid.build_cards(findings, review["data"]["aciklamalar"] if review else None, after_findings, dyn,
                                llm_ran=review is not None)
-    if review:
-        _verdict_overview(cards, result)
-        _llm_code_view(snapshot, findings, cards, review)
-    _hybrid_cards(cards)
-    if review:
-        _hybrid_extra_issues(review)
-    _hybrid_compare(snapshot, after, check, review)
-    _hybrid_measure(snapshot, after, review)
-    _hybrid_verdict(snapshot, after, cards, check, dyn, review)
-    _hybrid_refine(snapshot, after, hybrid.active_findings(cards), settings, ready, check)
-    _hybrid_refine_history()
+    with t_findings:
+        if review:
+            _verdict_overview(cards, result)
+        _hybrid_cards(cards, snapshot)
+    with t_code:
+        if review:
+            _llm_code_view(snapshot, findings, cards, review)
+        _ast_section(snapshot, result)
+    with t_fix:
+        _hybrid_compare(snapshot, after, check, review)
+        _hybrid_measure(snapshot, after, review)
+        _hybrid_verdict(snapshot, after, cards, check, dyn, review)
+        _hybrid_refine(snapshot, after, hybrid.active_findings(cards), settings, ready, check)
+        _hybrid_refine_history()
+
+
+# --------------------------------------------------------------------------- Ana sayfa (tanıtım)
+
+@st.cache_data(show_spinner=False)
+def _landing_numbers() -> list[tuple[str, str]]:
+    return landing.metrics()
+
+
+def _home_actions() -> None:
+    with st.container(key="lp_actions", horizontal=True):
+        with st.container(key="lp_go_review", width="content"):
+            st.page_link(_review_page(), label="Kodunu incele")
+        with st.container(key="lp_go_project", width="content"):
+            st.page_link(_project_page(), label="Proje (ZIP) yükle")
+
+
+def _home_page() -> None:
+    code, finding = landing.hero_example()
+    text_col, visual_col = st.columns([1, 1.05], gap="large", vertical_alignment="center")
+    with visual_col:
+        st.html(landing.hero_visual(code, finding))
+    with text_col:
+        st.html(landing.hero_text())
+        _home_actions()
+    st.html(landing.metric_strip(_landing_numbers()))
+    st.html(landing.steps())
+    st.html(landing.issue_classes())
+    with st.container(key="lp_cta"):
+        st.html(landing.closing())
+        with st.container(key="lp_cta_actions", horizontal=True, horizontal_alignment="center"):
+            with st.container(key="lp_cta_go", width="content"):
+                st.page_link(_review_page(), label="İncelemeyi başlat")
 
 
 # --------------------------------------------------------------------------- Sunum Rehberi & Ana Yönlendirici
 
-def _guide_text() -> None:
-    st.subheader("Katmanlar ve Sunum Rehberi")
+def _guide_page() -> None:
+    _page_header("Nasıl çalışır", "Üç katmanlı inceleme",
+                 "Statik analiz bulur, LLM doğrular ve açıklar, dinamik ölçüm düzeltmenin davranışı bozmadığını "
+                 "ve hızını sınar.")
     st.table(pd.DataFrame([
         {"Katman": "Statik (AST)", "Rolü": "Bulur ve doğrular", "Kanıt gücü": "Kural tabanlı"},
         {"Katman": "LLM", "Rolü": "Doğrular/eler, açıklar, düzeltme önerir", "Kanıt gücü": "Doğrulanmaya tabi"},
         {"Katman": "Dinamik (çalıştırma)", "Rolü": "Davranışı ve hızı ölçer", "Kanıt gücü": "Denenen girdiler için ölçüm"},
     ]).set_index("Katman"))
+    t_static, t_dynamic, t_llm = st.tabs(["Statik katman", "Dinamik katman", "LLM katmanı"])
+    with t_static:
+        _static_tab()
+    with t_dynamic:
+        _dynamic_tab()
+    with t_llm:
+        _llm_intro()
 
 
-PAGE_RENDERERS = {
-    "proj_zip": _project_tab,
-    "proj_ai_cmp": _dataset_tab,
-    "proj_eval": _evaluation_tab,
-    "hybrid": _hybrid_tab,
-    "guide_info": _guide_text,
-    "guide_static": _static_tab,
-    "guide_dynamic": _dynamic_tab,
-    "guide_llm": _llm_intro,
-}
+PAGES = [
+    ("Ana sayfa", _home_page, "ana-sayfa"),
+    ("İnceleme", _hybrid_tab, "inceleme"),
+    ("Proje", _project_tab, "proje"),
+    ("İnsan vs YZ", _dataset_tab, "insan-vs-yz"),
+    ("Kural değerlendirmesi", _evaluation_tab, "degerlendirme"),
+    ("Nasıl çalışır", _guide_page, "nasil-calisir"),
+]
+_PAGE_OBJECTS: dict[str, object] = {}
+
+
+def _review_page():
+    return _PAGE_OBJECTS.get("inceleme", "app.py")
+
+
+def _project_page():
+    return _PAGE_OBJECTS.get("proje", "app.py")
 
 
 def _preserve_state() -> None:
@@ -1838,18 +1645,16 @@ def _preserve_state() -> None:
 
 
 def _main() -> None:
-    st.set_page_config(page_title="Aatron", page_icon="◈", layout="wide")
-    st.markdown(_APP_CSS, unsafe_allow_html=True)
+    st.set_page_config(page_title=APP_NAME, page_icon="◈", layout="wide")
+    st.logo(str(ASSETS / "logo.svg"), size="large")
+    css = ASSETS / "style.css"
+    if css.is_file():
+        st.markdown(f"<style>{css.read_text(encoding='utf-8')}</style>", unsafe_allow_html=True)
     _preserve_state()
-    left_col, center_col, right_col = st.columns([1.32, 4.36, 1.32], gap="small")
-    with left_col:
-        _left_project_sidebar()
-    with right_col:
-        _right_nav_sidebar()
-    with center_col:
-        page_id = st.session_state.get("active_page", "proj_zip")
-        PAGE_RENDERERS.get(page_id, _project_tab)()
-        st.markdown('<div class="qs-center-stage"></div>', unsafe_allow_html=True)
+    pages = [st.Page(func, title=title, url_path=path, default=(i == 0))
+             for i, (title, func, path) in enumerate(PAGES)]
+    _PAGE_OBJECTS.update({path: page for (_, _, path), page in zip(PAGES, pages)})
+    st.navigation(pages, position="top").run()
 
 
 _main()

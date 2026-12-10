@@ -1,0 +1,24 @@
+[theme]
+# Açık tema (Calendly esinli): beyaz zemin, mavi vurgu, lacivert metin. assets/style.css ile aynı renkler.
+base = "light"
+primaryColor = "#006BFF"
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F8F9FB"
+textColor = "#0B3558"
+borderColor = "#D4E0ED"
+linkColor = "#006BFF"
+font = "sans-serif"
+codeFont = "monospace"
+baseRadius = "0.75rem"
+showWidgetBorder = true
+
+[server]
+# Arayüz tek dosya için 250 KB, proje ZIP'i için 5 MB sınırı uyguluyor; yükleme kutusu da bunu göstersin.
+maxUploadSize = 5
+
+[client]
+toolbarMode = "minimal"
+showErrorDetails = "none"
+
+[browser]
+gatherUsageStats = false

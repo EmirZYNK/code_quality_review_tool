@@ -9,9 +9,9 @@ from .models import SEVERITY_ORDER
 _HTML_TEMPLATE = """<!doctype html>
 <html><head><meta charset="utf-8"><style>
 *{box-sizing:border-box}
-body{margin:0;background:#0b1220;color:#e2e8f0;font:12px/1.45 system-ui,-apple-system,sans-serif;overflow:hidden}
-.bar{display:flex;justify-content:space-between;align-items:center;padding:8px 14px;background:#111d31;
-border-bottom:1px solid #243149;gap:12px;flex-wrap:wrap}
+body{margin:0;background:#0E0F11;color:#e2e8f0;font:12px/1.45 system-ui,-apple-system,sans-serif;overflow:hidden}
+.bar{display:flex;justify-content:space-between;align-items:center;padding:8px 14px;background:#16181C;
+border-bottom:1px solid #2A2D33;gap:12px;flex-wrap:wrap}
 .legend{display:flex;gap:12px;align-items:center;font-size:11px;color:#94a3b8}
 .dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:4px}
 .btn{background:#1e293b;color:#e2e8f0;border:1px solid #334155;border-radius:6px;padding:4px 10px;
@@ -48,7 +48,7 @@ svg{display:block;min-width:100%;min-height:100%}
 .sev-medium .pill-txt{fill:#fcd34d}
 .sev-low .pill-txt{fill:#93c5fd}
 .sev-clean .pill-txt{fill:#86efac}
-.detail{height:56px;padding:8px 14px;background:#0f172a;border-top:1px solid #243149;
+.detail{height:56px;padding:8px 14px;background:#0f172a;border-top:1px solid #2A2D33;
 display:flex;align-items:center;gap:14px;font-size:12px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .detail b{color:#7dd3fc}
 </style></head><body>

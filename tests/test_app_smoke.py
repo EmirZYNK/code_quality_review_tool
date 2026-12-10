@@ -1,7 +1,8 @@
 """Arayüz duman testi: gerçek Streamlit olmadan, sahte bir `streamlit` modülüyle app.py'yi çalıştırır.
 
-Amaç sekmelerin (Hibrit İnceleme, Proje ve Değerlendirme, Katmanlar ve Sunum Rehberi) istisna fırlatmadan çizildiğini doğrulamaktır;
-görsel doğruluğu ya da gerçek Streamlit davranışını kanıtlamaz.
+Amaç üst menüdeki sayfaların (İnceleme, Proje, İnsan vs YZ, Kural değerlendirmesi, Nasıl çalışır) istisna
+fırlatmadan çizildiğini doğrulamaktır; görsel doğruluğu ya da gerçek Streamlit davranışını kanıtlamaz.
+Hangi sayfanın çalışacağı FakeStreamlit(page=...) ile seçilir (varsayılan: İnceleme).
 """
 import runpy
 import sys
@@ -35,13 +36,46 @@ class _Stub:
         return lambda *args, **kwargs: None
 
 
+class _Page:
+    def __init__(self, func, title=None, url_path=None, default=False, **kwargs):
+        self.func, self.title, self.url_path, self.default = func, title, url_path, default
+
+
+class _Navigation:
+    def __init__(self, owner, pages):
+        self.owner, self.pages = owner, pages
+
+    def run(self):
+        wanted = self.owner.page
+        page = next((p for p in self.pages if p.url_path == wanted), None)
+        page = page or next(p for p in self.pages if p.default)
+        self.owner.ran_pages.append(page.url_path)
+        page.func()
+
+
 class FakeStreamlit(types.ModuleType):
-    def __init__(self, pressed=(), checked=False):
+    def __init__(self, pressed=(), checked=False, page="inceleme"):
         super().__init__("streamlit")
         self.session_state = {}
         self.pressed = set(pressed)
         self.checked = checked
+        self.page = page
+        self.ran_pages = []
         self.log = []
+
+    def Page(self, func, **kwargs):  # noqa: N802 (Streamlit API adı)
+        return _Page(func, **kwargs)
+
+    def navigation(self, pages, **kwargs):
+        self.log.append(("navigation", ([p.title for p in pages],)))
+        return _Navigation(self, pages)
+
+    def container(self, *args, **kwargs):
+        return _Stub(self)
+
+    def cache_data(self, func=None, **kwargs):
+        """@st.cache_data ve @st.cache_data(...) biçimlerinin ikisini de destekler; önbellek tutmaz."""
+        return func if callable(func) else (lambda f: f)
 
     def __getattr__(self, name):
         if name.startswith("__"):
@@ -57,6 +91,7 @@ class FakeStreamlit(types.ModuleType):
         return [_Stub(self) for _ in range(count)]
 
     def tabs(self, names):
+        self.log.append(("tabs", (list(names),)))
         return [_Stub(self) for _ in names]
 
     def expander(self, *args, **kwargs):
@@ -82,8 +117,10 @@ class FakeStreamlit(types.ModuleType):
             return value
         return self.session_state.setdefault(key, value)
 
-    def text_input(self, label, value="", **kwargs):
-        return value
+    def text_input(self, label, value="", key=None, **kwargs):
+        if key is None:
+            return value
+        return self.session_state.setdefault(key, value)
 
     def multiselect(self, label, options, default=None, **kwargs):
         return list(default or [])
@@ -91,8 +128,10 @@ class FakeStreamlit(types.ModuleType):
     def selectbox(self, label, options, **kwargs):
         return options[0]
 
-    def slider(self, label, low, high, value=None, **kwargs):
-        return value
+    def slider(self, label, low, high, value=None, key=None, **kwargs):
+        if key is None:
+            return value
+        return self.session_state.setdefault(key, value)
 
     def file_uploader(self, *args, **kwargs):
         return None
@@ -119,15 +158,53 @@ def _run_app(fake):
 
 
 class AppSmokeTests(unittest.TestCase):
-    def test_first_load_renders_every_tab(self):
+    PAGES = ["ana-sayfa", "inceleme", "proje", "insan-vs-yz", "degerlendirme", "nasil-calisir"]
+
+    def test_top_navigation_lists_all_pages(self):
         fake = FakeStreamlit()
         _run_app(fake)
-        self.assertEqual(fake.logged("error"), [])
+        titles = fake.logged("navigation")[0][0]
+        self.assertEqual(titles, ["Ana sayfa", "İnceleme", "Proje", "İnsan vs YZ", "Kural değerlendirmesi",
+                                  "Nasıl çalışır"])
+        self.assertEqual(fake.ran_pages, ["inceleme"])  # FakeStreamlit varsayılan olarak İnceleme'yi açar
+
+    def test_home_page_shows_live_finding_and_links_to_review(self):
+        fake = FakeStreamlit(page="ana-sayfa")
+        _run_app(fake)
+        self.assertEqual(fake.ran_pages, ["ana-sayfa"])
+        html = "".join(str(args[0]) for args in fake.logged("html"))
+        self.assertIn("zahmetsiz", html)
+        self.assertIn("SEC104", html)  # kart, motorun gerçekten bulduğu SQL enjeksiyonu bulgusunu gösterir
+        self.assertIn("statik kural", html)  # canlı sayılar şeridi
+        self.assertTrue(fake.logged("page_link"))
+
+    def test_first_load_renders_every_page(self):
+        for page in self.PAGES:
+            with self.subTest(page=page):
+                fake = FakeStreamlit(page=page)
+                _run_app(fake)
+                self.assertEqual(fake.ran_pages, [page])
+                self.assertEqual(fake.logged("error"), [])
+
+    def test_review_page_analyzes_example_on_first_load_and_shows_cards(self):
+        fake = FakeStreamlit()
+        _run_app(fake)
+        self.assertIn("result", fake.session_state)  # düğmeye basmadan örnek kod incelendi
+        cards = " ".join(str(a) for a in fake.logged("html"))
+        self.assertIn("qs-rc-head", cards)            # inceleme yorumu kartı çizildi
+        self.assertIn("Neden sorun?", cards)
+        tabs = [a[0] for a in fake.logged("tabs")]
+        self.assertIn(["Bulgular", "Kod görünümü", "LLM doğrulama", "Düzelt ve ölç"], tabs)
+
+    def test_static_layer_page_shows_ast_tree(self):
+        fake = FakeStreamlit(page="nasil-calisir")
+        _run_app(fake)
         tree = " ".join(str(a) for a in fake.logged("code"))
         self.assertIn("FunctionDef", tree)
+        self.assertEqual(fake.logged("error"), [])
 
     def test_review_fix_and_impact_flow(self):
-        fake = FakeStreamlit(pressed={"Kodu analiz et", "Seçili düzeltmeleri uygula"}, checked=True)
+        fake = FakeStreamlit(pressed={"İncelemeyi başlat", "Seçili düzeltmeleri uygula"}, checked=True)
         _run_app(fake)
         self.assertTrue(fake.session_state.get("hy_after"))
         self.assertEqual(fake.logged("error"), [])
@@ -136,7 +213,7 @@ class AppSmokeTests(unittest.TestCase):
         self.assertTrue(any("Kısmen doğrulandı" in str(a) for a in fake.logged("info")))
 
     def test_dynamic_tab_shows_benchmark_result(self):
-        fake = FakeStreamlit(pressed={"İzole ölçümü başlat"}, checked=True)
+        fake = FakeStreamlit(pressed={"İzole ölçümü başlat"}, checked=True, page="nasil-calisir")
         result = {"ok": True, "before": {"median_ms": 2.0, "median_peak_bytes": 2048},
                   "after": {"median_ms": 1.0, "median_peak_bytes": 1024}}
         with mock.patch("quality_studio.benchmark.benchmark", return_value=result):
@@ -145,14 +222,15 @@ class AppSmokeTests(unittest.TestCase):
         self.assertTrue(fake.session_state.get("bench_result"))
 
     def test_dynamic_tab_demo_and_local_mode_run(self):
-        fake = FakeStreamlit(pressed={"Hazır örneği yükle (döngüde liste birleştirme)"}, checked=True)
+        fake = FakeStreamlit(pressed={"Hazır örneği yükle (döngüde liste birleştirme)"}, checked=True,
+                             page="nasil-calisir")
         _run_app(fake)
         self.assertIn("def build", fake.session_state["dyn_before"])
         self.assertEqual(fake.session_state["bench_args"], "[3000]")
         self.assertEqual(fake.logged("error"), [])
 
     def test_dynamic_tab_shows_static_vs_dynamic_table(self):
-        fake = FakeStreamlit(pressed={"İzole ölçümü başlat"}, checked=True)
+        fake = FakeStreamlit(pressed={"İzole ölçümü başlat"}, checked=True, page="nasil-calisir")
         result = {"ok": True, "mode": "docker", "before": {"median_ms": 4.0, "median_peak_bytes": 4096},
                   "after": {"median_ms": 1.0, "median_peak_bytes": 1024}}
         with mock.patch("quality_studio.benchmark.benchmark", return_value=result):
@@ -162,7 +240,7 @@ class AppSmokeTests(unittest.TestCase):
         self.assertEqual(fake.logged("error"), [])
 
     def test_hybrid_without_key_asks_for_key_but_static_layer_works(self):
-        fake = FakeStreamlit(pressed={"Kodu analiz et"})
+        fake = FakeStreamlit(pressed={"İncelemeyi başlat"})
         with mock.patch.dict("os.environ", {}, clear=True):
             _run_app(fake)
         infos = " ".join(str(a) for a in fake.logged("info"))
@@ -179,7 +257,7 @@ class AppSmokeTests(unittest.TestCase):
     def test_hybrid_llm_then_measure_flow_with_mocked_layers(self):
         from quality_studio import llm
         button = "Hibrit incelemeyi çalıştır (LLM doğrular, açıklar, düzeltir)"
-        fake = FakeStreamlit(pressed={"Kodu analiz et", button, "Önerilen düzeltmeyi ölçerek doğrula"}, checked=True)
+        fake = FakeStreamlit(pressed={"İncelemeyi başlat", button, "Önerilen düzeltmeyi ölçerek doğrula"}, checked=True)
         fake.session_state["llm_key"] = "test-anahtari"
         result = {"ok": True, "mode": "docker", "cases_total": 1, "cases_same": 1, "headline_case": "tipik",
                   "cases": [{"label": "tipik", "same": True, "timed": True, "kind": "ok",
@@ -201,7 +279,7 @@ class AppSmokeTests(unittest.TestCase):
         self.assertEqual([e for e in fake.logged("error") if "statik doğrulama" not in str(e).lower()], [])
 
     def test_hybrid_reports_unmeasurable_script_instead_of_failing(self):
-        fake = FakeStreamlit(pressed={"Kodu analiz et"}, checked=True)
+        fake = FakeStreamlit(pressed={"İncelemeyi başlat"}, checked=True)
         fake.session_state["editor"] = "x = 1\nprint(x)\n"
         fake.session_state["hy_after"] = "x = 2\nprint(x)\n"
         _run_app(fake)
@@ -210,7 +288,7 @@ class AppSmokeTests(unittest.TestCase):
         self.assertIn("fonksiyon yok", warnings)
 
     def test_hybrid_invalid_test_input_json_is_reported_not_run(self):
-        fake = FakeStreamlit(pressed={"Kodu analiz et", "Önerilen düzeltmeyi ölçerek doğrula"}, checked=True)
+        fake = FakeStreamlit(pressed={"İncelemeyi başlat", "Önerilen düzeltmeyi ölçerek doğrula"}, checked=True)
         fake.session_state["hy_after"] = "def process(value):\n    return 1\n"
         fake.session_state["hy_cases"] = "[bozuk"
         with mock.patch("quality_studio.benchmark.benchmark") as bench:
@@ -220,20 +298,21 @@ class AppSmokeTests(unittest.TestCase):
 
 
     def _headings(self, fake):
-        return [a[0] for a in fake.logged("markdown") if a and isinstance(a[0], str) and a[0].startswith("#### ")]
+        return [a[0] for a in fake.logged("markdown") if a and isinstance(a[0], str) and a[0].startswith("##### ")]
 
-    def test_hybrid_page_has_the_five_sections_in_order(self):
-        fake = FakeStreamlit(pressed={"Kodu analiz et"})
+    def test_fix_tab_has_its_three_sections_in_order(self):
+        fake = FakeStreamlit(pressed={"İncelemeyi başlat"})
         fake.session_state["editor"] = "def run(v):\n    return eval(v)\n"
         _run_app(fake)
-        wanted = ["1) Statik analiz", "2) LLM doğrulama", "3) Önerileri uygula", "4) Dinamik analiz", "5) Karar kartı"]
-        found = [next(w for w in wanted if h[5:].startswith(w)) for h in self._headings(fake)
-                 if any(h[5:].startswith(w) for w in wanted)]
-        self.assertEqual(found, wanted)  # beş bölüm, bu sırayla, her biri bir kez
+        wanted = ["Önerileri uygula", "Dinamik analiz", "Karar kartı"]
+        found = [next(w for w in wanted if h[6:].startswith(w)) for h in self._headings(fake)
+                 if any(h[6:].startswith(w) for w in wanted)]
+        self.assertEqual(found, wanted)  # üç bölüm, bu sırayla, her biri bir kez
+        self.assertFalse(any(h[6:7].isdigit() for h in self._headings(fake)))  # numaralı başlık kalmadı
         self.assertEqual(fake.logged("error"), [])
 
     def test_hybrid_old_sections_are_gone(self):
-        fake = FakeStreamlit(pressed={"Kodu analiz et"})
+        fake = FakeStreamlit(pressed={"İncelemeyi başlat"})
         fake.session_state["editor"] = "def run(v):\n    return eval(v)\n"
         _run_app(fake)
         text = " ".join(str(a) for a in fake.logged("markdown")) + " ".join(str(a) for a in fake.logged("expander"))
@@ -252,7 +331,7 @@ class AppSmokeTests(unittest.TestCase):
         data = {**self._llm_data(), "kod": None, "degisiklik_yok": True, "test_girdileri": [], "fonksiyon": None,
                 "aciklamalar": notes, "ek_sorunlar": [extra], "reddedilen_ek": 1, "reddedilen_karar": 0}
         button = "Hibrit incelemeyi çalıştır (LLM doğrular, açıklar, düzeltir)"
-        fake = FakeStreamlit(pressed={"Kodu analiz et", button}, checked=True)
+        fake = FakeStreamlit(pressed={"İncelemeyi başlat", button}, checked=True)
         fake.session_state.update(editor=code, llm_key="test-anahtari")
         with mock.patch("quality_studio.hybrid.review_and_fix", return_value=llm.Outcome(data, "canlı", "m")):
             _run_app(fake)

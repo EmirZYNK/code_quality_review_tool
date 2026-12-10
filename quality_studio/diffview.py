@@ -11,19 +11,19 @@ from difflib import SequenceMatcher
 from html import escape
 
 _STYLE = """
-*{box-sizing:border-box}body{margin:0;background:#0b1220;color:#dbeafe;font:13px/1.65 ui-monospace,SFMono-Regular,Consolas,monospace}
-.toolbar{position:sticky;top:0;z-index:2;display:flex;gap:18px;align-items:center;padding:10px 16px;background:#111d31;
-color:#94a3b8;font:12px system-ui;border-bottom:1px solid #243149}
-.toolbar label{cursor:pointer;color:#dbeafe}.toolbar .ok{color:#4ade80}.toolbar .bad{color:#fb7185}
+*{box-sizing:border-box}body{margin:0;background:#0E0F11;color:#E8E9EB;font:13px/1.65 ui-monospace,SFMono-Regular,Consolas,monospace}
+.toolbar{position:sticky;top:0;z-index:2;display:flex;gap:18px;align-items:center;padding:10px 16px;background:#16181C;
+color:#94a3b8;font:12px system-ui;border-bottom:1px solid #2A2D33}
+.toolbar label{cursor:pointer;color:#E8E9EB}.toolbar .ok{color:#4ade80}.toolbar .bad{color:#fb7185}
 table{width:100%;border-collapse:collapse;table-layout:fixed}
 td{vertical-align:top;white-space:pre-wrap;word-break:break-word;padding:0 10px;min-height:23px}
-td.num{width:44px;text-align:right;color:#64748b;user-select:none;border-right:1px solid #243149;padding-right:10px}
+td.num{width:44px;text-align:right;color:#64748b;user-select:none;border-right:1px solid #2A2D33;padding-right:10px}
 td.src{width:calc(50% - 44px)}
 tr.gap td{background:#0f172a}
 tr.changed td.l{background:rgba(251,113,133,.10)}tr.changed td.r{background:rgba(74,222,128,.10)}
 tr.changed{animation:flash .9s ease-out}
 @keyframes flash{from{filter:brightness(1.8)}to{filter:brightness(1)}}
-td.r.num,td.l.num{border-left:1px solid #243149}
+td.r.num,td.l.num{border-left:1px solid #2A2D33}
 .chip{display:inline-block;margin-left:10px;padding:0 7px;border-radius:9px;font:11px/18px system-ui;white-space:nowrap}
 .chip.resolved{background:rgba(74,222,128,.18);color:#4ade80}
 .chip.new{background:rgba(251,113,133,.20);color:#fb7185}
