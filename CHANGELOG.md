@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased — Kalite geçmişi (Git zaman çizelgesi)
+
+### Added
+- **`quality_studio/history.py`**: bir Git deposunun son N commit'ini (ana hat) tarar. Commit başına kalite skoru,
+  önem/kategori dağılımı, satır ağırlıklı YZ benzerlik indeksi, **eklenen** ve **düzelen** bulgular; en çok sorun getiren
+  commit'ler ve yazar özeti. İçerik Git nesnelerinden okunur, aynı blob bir kez analiz edilir. Bulgular
+  (dosya, kural, satır metni) ile eşleştirildiği için satır kaymaları yeni bulgu sayılmaz.
+- **Kalite geçmişi sayfası**: https adresi veya yerel klasör, commit sayısı, hariç klasörler; skor ve YZ indeksi
+  grafikleri, eklenen/düzelen çubukları, önem dağılımı, commit ayrıntısı (bulgu kartları), JSON/CSV indirme.
+- Ana sayfaya "Kalite ne zaman bozuldu?" tanıtım bölümü.
+- Komut satırı: `python -m quality_studio.history <depo> --commits N --exclude ... --csv ... --json ...`.
+- `tests/test_history.py` (geçici Git depolarıyla 10 test) ve iki arayüz duman testi.
+
+### Changed
+- `ai_detector.analyze_authorship` hazır analiz sonucunu (`result=`) kabul eder; kod ikinci kez analiz edilmez.
+- Aracın kendi koduna uyguladığı incelemede çıkan uzun satırlar ve eksik docstring'ler düzeltildi
+  (`landing.py`, `history.py`, `codeview.py`, `diffview.py`).
+
 ## Unreleased — Arayüz yenilemesi (Calendly esinli açık tema, kod inceleme botu görünümü)
 
 ### Changed

@@ -8,10 +8,14 @@ COLORS = {"critical": "#ef4444", "high": "#fb7185", "medium": "#fbbf24", "low": 
 RANK = {"critical": 4, "high": 3, "medium": 2, "low": 1, "info": 0}
 
 _STYLE = """
-*{box-sizing:border-box}body{margin:0;background:#0E0F11;color:#E8E9EB;font:13px/1.65 ui-monospace,SFMono-Regular,Consolas,monospace}
-.toolbar{position:sticky;top:0;padding:10px 16px;background:#16181C;color:#94a3b8;font:12px system-ui;border-bottom:1px solid #2A2D33}
+*{box-sizing:border-box}
+body{margin:0;background:#0E0F11;color:#E8E9EB;
+font:13px/1.65 ui-monospace,SFMono-Regular,Consolas,monospace}
+.toolbar{position:sticky;top:0;padding:10px 16px;background:#16181C;color:#94a3b8;font:12px system-ui;
+border-bottom:1px solid #2A2D33}
 .code{overflow-x:auto;padding:12px 0}.line{display:flex;min-height:23px;white-space:pre}
-.num{color:#64748b;text-align:right;min-width:56px;padding-right:16px;user-select:none;border-right:1px solid #2A2D33;margin-right:16px}
+.num{color:#64748b;text-align:right;min-width:56px;padding-right:16px;user-select:none;
+border-right:1px solid #2A2D33;margin-right:16px}
 .source{padding-right:20px}.notice{padding:10px;color:#fbbf24}
 .dim .source{opacity:.45}
 .note{margin:2px 16px 6px 72px;padding:6px 10px;border-radius:6px;border-left:3px solid;font:12px/1.5 system-ui;

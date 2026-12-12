@@ -10,11 +10,12 @@ import json
 from html import escape
 from pathlib import Path
 
+import altair as alt
 import pandas as pd
 import streamlit as st
 import streamlit.components.v1 as components
 
-from quality_studio import hybrid, landing, llm, project_agent, project_index, reviewcard
+from quality_studio import history, hybrid, landing, llm, project_agent, project_index, reviewcard
 from quality_studio.ai_detector import analyze_authorship, compare_codes, evaluate_authorship_dataset
 from quality_studio.astview import category_counts, finding_nodes, rule_table, tree_text
 from quality_studio.benchmark import BenchmarkOptions, benchmark, benchmark_project, docker_status, summarize
@@ -150,6 +151,7 @@ KEPT_STATE = (
     "proj_consent", "proj_allow_change", "proj_bench_mode", "proj_bench_consent",
     "cmp_left", "cmp_right", "cmp_preset", "dyn_before", "dyn_after",
     "bench_args", "bench_kwargs", "bench_repeats", "bench_mode", "bench_consent",
+    "hist_source", "hist_url", "hist_path", "hist_commits", "hist_exclude",
 )
 
 BADGE_COLOR = {"ok": "green", "warn": "orange", "fail": "red", "na": "gray"}
@@ -1566,6 +1568,202 @@ def _hybrid_tab() -> None:
         _hybrid_refine_history()
 
 
+# --------------------------------------------------------------------------- Kalite geçmişi (Git zaman çizelgesi)
+
+HIST_URL = "GitHub / https adresi"
+HIST_LOCAL = "Bu bilgisayardaki klasör"
+SEVERITY_COLORS = {"critical": "#C8102E", "high": "#E5484D", "medium": "#B7791F", "low": "#006BFF", "info": "#9AAABD"}
+
+
+def _hist_run() -> None:
+    source = st.session_state.get("hist_source", HIST_URL)
+    commits = int(st.session_state.get("hist_commits", history.DEFAULT_COMMITS))
+    exclude = history.parse_exclude(st.session_state.get("hist_exclude", ""))
+    bar = st.progress(0.0, text="Commit'ler taranıyor...")
+
+    def tick(done: int, total: int) -> None:
+        bar.progress(done / total, text=f"Commit'ler taranıyor: {done}/{total}")
+
+    try:
+        if source == HIST_URL:
+            result = history.timeline_from_url(st.session_state.get("hist_url", ""), commits, progress=tick,
+                                               exclude=exclude)
+        else:
+            result = history.build_timeline(Path(st.session_state.get("hist_path", "")).expanduser(), commits,
+                                            progress=tick, exclude=exclude)
+    except history.HistoryError as exc:
+        bar.empty()
+        st.session_state.pop("hist_result", None)
+        st.error(str(exc))
+        return
+    bar.empty()
+    st.session_state["hist_result"] = result
+
+
+def _hist_finding_cards(rows: list[dict], empty: str) -> None:
+    if not rows:
+        st.caption(empty)
+        return
+    for f in rows[:60]:
+        sev = f["severity"]
+        st.markdown(
+            f'<div class="qs-card {sev}"><div class="qs-card-head">'
+            f'<span class="qs-pill {sev}">{escape(_severity_tr(sev))}</span>'
+            f'<span class="qs-pill">{escape(f["rule"])}</span>'
+            f'<span>{escape(f["message"])}</span>'
+            f'<span class="qs-loc">{escape(f["file"])}:{f["line"]}</span></div>'
+            f'<p><b>Neden sorun?</b> {escape(f["why"])}</p><p><b>Nasıl düzeltilir?</b> {escape(f["fix"])}</p></div>',
+            unsafe_allow_html=True)
+    if len(rows) > 60:
+        st.caption(f"İlk 60 bulgu gösteriliyor (toplam {len(rows)}). Tamamı JSON çıktısında.")
+
+
+def _hist_line(points: list[dict], field: str, title: str, color: str, domain: tuple[int, int] | None = None):
+    rows = [{"commit": p["short"], "sıra": i, "değer": p[field], "mesaj": p["subject"][:60], "tarih": p["date"][:10]}
+            for i, p in enumerate(points) if p[field] is not None]
+    scale = alt.Scale(domain=list(domain)) if domain else alt.Scale(zero=False, nice=True)
+    base = alt.Chart(pd.DataFrame(rows)).encode(
+        x=alt.X("commit:N", sort=None, title=None, axis=alt.Axis(labelAngle=-45)),
+        y=alt.Y("değer:Q", title=title, scale=scale),
+        tooltip=["commit", "tarih", "mesaj", alt.Tooltip("değer:Q", title=title)])
+    line = base.mark_line(color=color, strokeWidth=2.5)
+    return (line + base.mark_circle(color=color, size=55)).properties(height=260)
+
+
+def _hist_charts(points: list[dict]) -> None:
+    t1, t2, t3 = st.tabs(["Kalite skoru ve YZ indeksi", "Eklenen / düzelen bulgular", "Önem dağılımı"])
+    with t1:
+        left, right = st.columns(2, gap="large")
+        with left:
+            st.altair_chart(_hist_line(points, "score", "Kalite skoru", "#006BFF"), width="stretch")
+        with right:
+            st.altair_chart(_hist_line(points, "ai_score", "YZ benzerlik indeksi (%)", "#B7791F", (0, 100)),
+                            width="stretch")
+        st.caption("Kalite skoru 1-100 (yüksek iyi); ölçek, değişim görünsün diye veriye göre daraltılır. "
+                   "YZ benzerlik indeksi stilometrik bir tahmindir, kesin yazar tespiti değildir.")
+    with t2:
+        rows = [{"commit": p["short"], "tür": kind, "adet": sign * len(p[key]), "mesaj": p["subject"][:60]}
+                for p in points for kind, key, sign in (("Eklenen", "introduced", 1), ("Düzelen", "fixed", -1))]
+        chart = alt.Chart(pd.DataFrame(rows)).mark_bar().encode(
+            x=alt.X("commit:N", sort=None, title=None, axis=alt.Axis(labelAngle=-45)),
+            y=alt.Y("adet:Q", title="Bulgu"),
+            color=alt.Color("tür:N", scale=alt.Scale(domain=["Eklenen", "Düzelen"], range=["#E5484D", "#0F9D58"]),
+                            legend=alt.Legend(orient="top", title=None)),
+            tooltip=["commit", "mesaj", "tür", alt.Tooltip("adet:Q", title="adet")]).properties(height=300)
+        st.altair_chart(chart, width="stretch")
+        st.caption("Çubuk yukarıda: o commit'in getirdiği bulgu. Aşağıda: düzelttiği bulgu.")
+    with t3:
+        order = ["critical", "high", "medium", "low", "info"]
+        rows = [{"commit": p["short"], "önem": _severity_tr(s), "sıra": i, "adet": p["severity"][s]}
+                for p in points for i, s in enumerate(order)]
+        chart = alt.Chart(pd.DataFrame(rows)).mark_bar().encode(
+            x=alt.X("commit:N", sort=None, title=None, axis=alt.Axis(labelAngle=-45)),
+            y=alt.Y("adet:Q", title="Bulgu"),
+            color=alt.Color("önem:N", sort=[_severity_tr(s) for s in order],
+                            scale=alt.Scale(domain=[_severity_tr(s) for s in order],
+                                            range=[SEVERITY_COLORS[s] for s in order]),
+                            legend=alt.Legend(orient="top", title=None)),
+            order=alt.Order("sıra:Q"), tooltip=["commit", "önem", "adet"]).properties(height=300)
+        st.altair_chart(chart, width="stretch")
+
+
+def _hist_detail(points: list[dict]) -> None:
+    st.markdown("##### Commit ayrıntısı")
+    options = list(range(len(points)))[::-1]
+    pick = st.selectbox("Commit seç", options, key="hist_pick",
+                        format_func=lambda i: f"{points[i]['short']} · {points[i]['date'][:10]} · "
+                                              f"{points[i]['author']} · {points[i]['subject'][:60]}")
+    p = points[pick]
+    if p["baseline"]:
+        st.info("Bu, taranan ilk commit: önceki durum bilinmediği için bulguları 'eklendi' sayılmaz.")
+    cols = st.columns(4)
+    previous = points[pick - 1]["score"] if pick else None
+    cols[0].metric("Kalite skoru", p["score"], None if previous is None else p["score"] - previous)
+    cols[1].metric("Toplam bulgu", p["issues"])
+    cols[2].metric("Eklenen", len(p["introduced"]))
+    cols[3].metric("Düzelen", len(p["fixed"]))
+    a, b = st.tabs([f"Eklenen bulgular ({len(p['introduced'])})", f"Düzelen bulgular ({len(p['fixed'])})"])
+    with a:
+        _hist_finding_cards(p["introduced"], "Bu commit yeni bir bulgu getirmedi.")
+    with b:
+        _hist_finding_cards(p["fixed"], "Bu commit bir bulguyu düzeltmedi.")
+
+
+def _hist_form() -> None:
+    with st.container(border=True):
+        source = st.radio("Depo kaynağı", [HIST_URL, HIST_LOCAL], key="hist_source", horizontal=True)
+        if source == HIST_URL:
+            st.text_input("Depo adresi", key="hist_url",
+                          placeholder="https://github.com/EmirZYNK/code_quality_review_tool")
+        else:
+            st.text_input("Klasör yolu", key="hist_path", placeholder="~/code_quality_review_tool",
+                          help="Uygulamanın çalıştığı bilgisayardaki bir Git deposu.")
+        c1, c2 = st.columns([1, 2])
+        with c1:
+            st.slider("Son kaç commit", 5, 100, history.DEFAULT_COMMITS, step=5, key="hist_commits")
+        with c2:
+            st.text_input("Hariç tutulacak klasörler (isteğe bağlı)", key="hist_exclude",
+                          placeholder="examples, tests",
+                          help="Bilerek hatalı yazılmış örnekler gibi klasörleri sayımdan çıkarır.")
+        st.button("Geçmişi tara", type="primary", key="hist_go")
+
+
+def _hist_summary(result: dict) -> None:
+    points = result["commits"]
+    t = history.trend(points)
+    ai_last = "–" if t["ai_last"] is None else f"%{t['ai_last']}"
+    tiles = [("score", "Son kalite skoru", f'{t["score_last"]}<small> / 100 ({t["score_change"]:+d})</small>'),
+             ("", "Taranan commit", len(points)), ("high", "Eklenen bulgu", t["introduced_total"]),
+             ("ok", "Düzelen bulgu", t["fixed_total"]), ("", "Son YZ indeksi", ai_last)]
+    st.html('<div class="qs-stats">' + "".join(f'<div class="qs-stat {c}"><div class="k">{k}</div>'
+                                               f'<div class="v">{v}</div></div>' for c, k, v in tiles) + '</div>')
+    st.html(f'<div class="qs-note">En iyi skor <b>{t["best"]}</b>, en düşük skor <b>{t["worst"]}</b> commit\'inde. '
+            f'Değişmeyen dosyalar tekrar analiz edilmedi; toplam {result["unique_files_analyzed"]} dosya sürümü '
+            f'incelendi.</div>')
+
+
+def _hist_tables(result: dict) -> None:
+    left, right = st.columns([3, 2], gap="large")
+    with left:
+        st.markdown("##### En çok sorun getiren commit'ler")
+        if result["hotspots"]:
+            st.dataframe([{"Commit": h["short"], "Tarih": h["date"][:10], "Yazar": h["author"],
+                           "Mesaj": h["subject"], "Eklenen": h["introduced"], "Düzelen": h["fixed"],
+                           "Ağırlık": h["weight"]} for h in result["hotspots"]], hide_index=True, width="stretch")
+        else:
+            st.caption("Taranan aralıkta yeni bulgu getiren commit yok.")
+    with right:
+        st.markdown("##### Yazarlara göre")
+        st.dataframe([{"Yazar": a["author"], "Commit": a["commits"], "Eklenen": a["introduced"],
+                       "Düzelen": a["fixed"]} for a in result["authors"]], hide_index=True, width="stretch")
+        st.caption("Bulgu sayısı değişen kod miktarıyla birlikte artar; bir kişinin performans ölçütü değildir.")
+
+
+def _history_page() -> None:
+    _page_header("Git zaman çizelgesi", "Kalite geçmişi",
+                 "Bir deponun commit'lerini tarar: kalite skorunun ve YZ benzerlik indeksinin zaman içindeki "
+                 "değişimini, her commit'in hangi sorunu getirdiğini ve hangisini düzelttiğini gösterir.")
+    _hist_form()
+    if st.session_state.get("hist_go"):
+        _hist_run()
+    result = st.session_state.get("hist_result")
+    if not result:
+        st.html('<div class="qs-empty"><h3>Henüz tarama yok</h3>'
+                '<p>Bir depo adresi ya da klasör verip "Geçmişi tara"ya basın.</p></div>')
+        return
+    _hist_summary(result)
+    _hist_charts(result["commits"])
+    _hist_tables(result)
+    _hist_detail(result["commits"])
+    d1, d2 = st.columns(2)
+    with d1:
+        st.download_button("JSON olarak indir", json.dumps(result, ensure_ascii=False, indent=2),
+                           file_name="kalite_gecmisi.json", mime="application/json", width="stretch")
+    with d2:
+        st.download_button("CSV olarak indir", pd.DataFrame(history.csv_rows(result["commits"])).to_csv(index=False),
+                           file_name="kalite_gecmisi.csv", mime="text/csv", width="stretch")
+
+
 # --------------------------------------------------------------------------- Ana sayfa (tanıtım)
 
 @st.cache_data(show_spinner=False)
@@ -1592,6 +1790,10 @@ def _home_page() -> None:
     st.html(landing.metric_strip(_landing_numbers()))
     st.html(landing.steps())
     st.html(landing.issue_classes())
+    with st.container(key="lp_feature"):
+        st.html(landing.history_teaser())
+        with st.container(key="lp_feature_go", width="content"):
+            st.page_link(_history_nav(), label="Geçmişi tara")
     with st.container(key="lp_cta"):
         st.html(landing.closing())
         with st.container(key="lp_cta_actions", horizontal=True, horizontal_alignment="center"):
@@ -1608,7 +1810,8 @@ def _guide_page() -> None:
     st.table(pd.DataFrame([
         {"Katman": "Statik (AST)", "Rolü": "Bulur ve doğrular", "Kanıt gücü": "Kural tabanlı"},
         {"Katman": "LLM", "Rolü": "Doğrular/eler, açıklar, düzeltme önerir", "Kanıt gücü": "Doğrulanmaya tabi"},
-        {"Katman": "Dinamik (çalıştırma)", "Rolü": "Davranışı ve hızı ölçer", "Kanıt gücü": "Denenen girdiler için ölçüm"},
+        {"Katman": "Dinamik (çalıştırma)", "Rolü": "Davranışı ve hızı ölçer",
+         "Kanıt gücü": "Denenen girdiler için ölçüm"},
     ]).set_index("Katman"))
     t_static, t_dynamic, t_llm = st.tabs(["Statik katman", "Dinamik katman", "LLM katmanı"])
     with t_static:
@@ -1623,6 +1826,7 @@ PAGES = [
     ("Ana sayfa", _home_page, "ana-sayfa"),
     ("İnceleme", _hybrid_tab, "inceleme"),
     ("Proje", _project_tab, "proje"),
+    ("Kalite geçmişi", _history_page, "kalite-gecmisi"),
     ("İnsan vs YZ", _dataset_tab, "insan-vs-yz"),
     ("Kural değerlendirmesi", _evaluation_tab, "degerlendirme"),
     ("Nasıl çalışır", _guide_page, "nasil-calisir"),
@@ -1636,6 +1840,10 @@ def _review_page():
 
 def _project_page():
     return _PAGE_OBJECTS.get("proje", "app.py")
+
+
+def _history_nav():
+    return _PAGE_OBJECTS.get("kalite-gecmisi", "app.py")
 
 
 def _preserve_state() -> None:

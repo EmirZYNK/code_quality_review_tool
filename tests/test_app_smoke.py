@@ -158,15 +158,50 @@ def _run_app(fake):
 
 
 class AppSmokeTests(unittest.TestCase):
-    PAGES = ["ana-sayfa", "inceleme", "proje", "insan-vs-yz", "degerlendirme", "nasil-calisir"]
+    PAGES = ["ana-sayfa", "inceleme", "proje", "kalite-gecmisi", "insan-vs-yz", "degerlendirme", "nasil-calisir"]
 
     def test_top_navigation_lists_all_pages(self):
         fake = FakeStreamlit()
         _run_app(fake)
         titles = fake.logged("navigation")[0][0]
-        self.assertEqual(titles, ["Ana sayfa", "İnceleme", "Proje", "İnsan vs YZ", "Kural değerlendirmesi",
-                                  "Nasıl çalışır"])
+        self.assertEqual(titles, ["Ana sayfa", "İnceleme", "Proje", "Kalite geçmişi", "İnsan vs YZ",
+                                  "Kural değerlendirmesi", "Nasıl çalışır"])
         self.assertEqual(fake.ran_pages, ["inceleme"])  # FakeStreamlit varsayılan olarak İnceleme'yi açar
+
+    def test_history_page_without_scan_shows_empty_state(self):
+        fake = FakeStreamlit(page="kalite-gecmisi")
+        _run_app(fake)
+        html = "".join(str(args[0]) for args in fake.logged("html"))
+        self.assertIn("Henüz tarama yok", html)
+        self.assertFalse(fake.logged("altair_chart"))
+
+    def test_history_page_renders_a_finished_scan(self):
+        finding = {"rule": "SEC101", "category": "Security", "severity": "high", "line": 3, "end_line": 3,
+                   "message": "eval() kullanımı", "why": "neden", "fix": "nasıl", "file": "app.py"}
+
+        def point(short, score, introduced, fixed, baseline=False):
+            return {"sha": short * 6, "short": short, "author": "Ayşe", "date": "2026-12-01T10:00:00+03:00",
+                    "subject": f"commit {short}", "files": 1, "lines": 10, "syntax_errors": 0, "score": score,
+                    "ai_score": 20, "issues": len(introduced),
+                    "severity": {"info": 0, "low": 0, "medium": 0, "high": len(introduced), "critical": 0},
+                    "category": {}, "introduced": introduced, "fixed": fixed, "baseline": baseline,
+                    "analyzed_new_files": 1}
+
+        points = [point("aaaaaaa", 100, [], [], baseline=True), point("bbbbbbb", 70, [finding], [])]
+        fake = FakeStreamlit(page="kalite-gecmisi")
+        fake.session_state["hist_result"] = {
+            "commits": points, "authors": [{"author": "Ayşe", "commits": 2, "introduced": 1, "fixed": 0, "net": 1}],
+            "hotspots": [{"short": "bbbbbbb", "subject": "commit bbbbbbb", "author": "Ayşe",
+                          "date": "2026-12-01T10:00:00+03:00", "introduced": 1, "fixed": 0, "weight": 3}],
+            "unique_files_analyzed": 2}
+        _run_app(fake)
+        html = "".join(str(args[0]) for args in fake.logged("html"))
+        self.assertIn("Son kalite skoru", html)
+        self.assertIn("(-30)", html)  # 100 → 70
+        self.assertEqual(len(fake.logged("altair_chart")), 4)  # skor, YZ, eklenen/düzelen, önem
+        self.assertEqual(len(fake.logged("download_button")), 2)
+        cards = "".join(str(args[0]) for args in fake.logged("markdown"))
+        self.assertIn("eval() kullanımı", cards)  # seçili (son) commit'in eklediği bulgu kartı
 
     def test_home_page_shows_live_finding_and_links_to_review(self):
         fake = FakeStreamlit(page="ana-sayfa")

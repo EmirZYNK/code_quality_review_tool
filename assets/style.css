@@ -227,3 +227,24 @@ button[kind="secondary"]:hover, button[data-testid="stBaseButton-secondary"]:hov
   .lp-metrics { grid-template-columns: repeat(2, 1fr); }
   .lp-steps, .lp-classes { grid-template-columns: 1fr; }
 }
+
+/* Ana sayfa: kalite geçmişi tanıtımı */
+.st-key-lp_feature { margin-top: 40px; border: 1px solid var(--qs-border); border-radius: 28px; padding: 40px 40px 34px; }
+.lp-feature { display: grid; grid-template-columns: 1.1fr 1fr; gap: 40px; align-items: center; }
+.lp-feature h2 { font-size: 2.1rem; font-weight: 800; margin: 0 0 12px; padding: 0; color: var(--qs-navy); }
+.lp-feature p { margin: 0; color: var(--qs-muted); font-size: 1.05rem; line-height: 1.65; }
+.lp-feature p b { color: var(--qs-navy); }
+.lp-feature-visual { background: var(--qs-soft); border-radius: 20px; padding: 24px 24px 16px; }
+.lp-bars { display: flex; align-items: flex-end; gap: 10px; height: 150px; }
+.lp-bars i { flex: 1; background: #BFD6FF; border-radius: 8px 8px 0 0; }
+.lp-bars i.bad { background: var(--qs-high); }
+.lp-bars i.good { background: var(--qs-ok); }
+.lp-bars-caption { display: flex; gap: 18px; margin-top: 12px; font-size: 12.5px; font-weight: 600; }
+.lp-bars-caption .bad { color: var(--qs-high); }
+.lp-bars-caption .good { color: var(--qs-ok); }
+.st-key-lp_feature_go [data-testid="stPageLink"] a { border-radius: 999px; padding: 12px 26px; background: var(--qs-accent);
+  border: 1px solid var(--qs-accent); }
+.st-key-lp_feature_go [data-testid="stPageLink"] a p { color: #fff !important; font-weight: 700; font-size: 1rem; }
+.st-key-lp_feature_go [data-testid="stPageLink"] a:hover { background: var(--qs-accent-dark) !important; }
+@media (max-width: 900px) { .lp-feature { grid-template-columns: 1fr; } }
+.qs-stat.ok { border-top: 4px solid var(--qs-ok); }

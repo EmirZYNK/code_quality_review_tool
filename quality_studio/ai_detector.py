@@ -146,9 +146,12 @@ def _verdict_label(ai_score: int) -> tuple[str, str, str]:
     return "human_likely", "İnsan Yazımı (Olası)", conf
 
 
-def analyze_authorship(code: str, config: Config | None = None) -> dict:
-    """Kodun stilometrik olarak Yapay Zekâ mı yoksa İnsan yazımı mı olma olasılığını hesaplar."""
-    result = analyze(code, config)
+def analyze_authorship(code: str, config: Config | None = None, result=None) -> dict:
+    """Kodun stilometrik olarak Yapay Zekâ mı yoksa İnsan yazımı mı olma olasılığını hesaplar.
+
+    ``result`` verilirse (aynı kodun hazır analizi) kod ikinci kez analiz edilmez.
+    """
+    result = result if result is not None else analyze(code, config)
     feat = extract_features(code, result, config)
     if not feat["valid"]:
         return {"valid": False, "error": feat["error"]}

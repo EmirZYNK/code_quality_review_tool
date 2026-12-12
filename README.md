@@ -18,13 +18,38 @@ pip install -r requirements.txt
 streamlit run app.py
 ```
 
-Arayüz tamamen Türkçedir. Üç sekme vardır:
+Arayüz tamamen Türkçedir. Üst menüde yedi sayfa vardır:
 
-| Sekme | Ne gösterir |
+| Sayfa | Ne gösterir |
 |---|---|
-| **Hibrit İnceleme** | Tek sayfada beş bölüm: **1) Statik analiz** (AST bulguları, işaretli kod) → **2) LLM doğrulama ve açıklama** (her bulgu için onayla / yanlış pozitif / bağlama bağlı + gerekçe, koda özel açıklama, AST'nin kaçırdığı sorunlar *doğrulanmadı* etiketiyle) → **3) Önerileri uygula** (Önce \| Sonra) → **4) Dinamik analiz** (çalıştırarak ölçme) → **5) Karar kartı** |
-| **Proje ve Değerlendirme** | ZIP projesinin statik taraması, İnsan vs YZ istatistiksel karşılaştırması, kural bazında precision/recall |
-| **Katmanlar ve Sunum Rehberi** | statik / dinamik / LLM katmanlarının anlatımı, AST ağacı, elle dinamik ölçüm, sunumda ne söylenmeli |
+| **Ana sayfa** | aracın örnek kodda bulduğu gerçek bir bulgu, koddan hesaplanan sayılar, nasıl çalıştığı, sorun sınıfları |
+| **İnceleme** | tek dosya: statik analiz → LLM doğrulama ve açıklama → düzeltme önerileri → dinamik ölçüm; bulgular inceleme yorumu kartlarında |
+| **Proje** | ZIP projesi: dosyalar arası bağımlılık grafiği, çapraz dosya bulguları, çok dosyalı düzeltme |
+| **Kalite geçmişi** | Git deposunun commit'lerini tarar: skor ve YZ indeksi zaman çizelgesi, her commit'in getirdiği / düzelttiği bulgular |
+| **İnsan vs YZ** | iki kodu yan yana karşılaştırma ve etiketli veri setinde istatistiksel test (Mann-Whitney U, Cliff's delta) |
+| **Kural değerlendirmesi** | etiketli kod parçalarında kural bazında precision / recall / F1 |
+| **Nasıl çalışır** | statik / dinamik / LLM katmanları, AST ağacı, elle dinamik ölçüm |
+
+### Kalite geçmişi (Git zaman çizelgesi)
+
+Bir depoyu commit commit tarar ve "kalite ne zaman, hangi değişiklikle bozuldu?" sorusunu cevaplar.
+
+- Dosyalar diske çıkarılmaz; içerik Git nesnelerinden okunur. Aynı içerik (aynı blob) yalnızca bir kez analiz edilir,
+  değişmeyen dosyalar önbellekten gelir.
+- Bulgular satır numarasıyla değil (dosya, kural, satırın metni) ile eşleştirilir; üste kod eklenince aşağı kayan eski
+  bulgular "yeni" sayılmaz.
+- Her commit için kalite skoru, önem dağılımı, satır ağırlıklı YZ benzerlik indeksi, eklenen ve düzelen bulgular;
+  en çok sorun getiren commit'ler ve yazar özeti. Sonuçlar JSON / CSV olarak indirilebilir.
+- Yalnızca `https://` adresleri kabul edilir; depo geçici bir klasöre `--bare --depth` ile indirilip sonra silinir.
+- Bilinen sınırlamalar: yeniden adlandırılan dosyanın bulguları eski adda "düzeldi", yeni adda "eklendi" görünür;
+  birleştirme (merge) commit'lerinde ana hat (first-parent) izlenir, birleştirilen dalın değişiklikleri merge commit'ine yazılır.
+
+Komut satırından (rapor grafikleri için CSV üretir):
+
+```bash
+python -m quality_studio.history . --commits 30 --exclude examples,tests --csv gecmis.csv --json gecmis.json
+python -m quality_studio.history https://github.com/EmirZYNK/code_quality_review_tool --commits 50
+```
 
 **Hibrit zincir:** AST bulur → LLM doğrular ya da eler → çalıştırma ölçer. LLM'in kararı ve açıklaması yalnızca gerçek (kural, satır) çiftleri için, eleme kararı yalnızca gerekçesiyle kabul edilir; elenen bulgu silinmez (gri ve gerekçeli kalır, skoru ayrıca gösterilir). AST'nin kaçırdığı sorunların satırı ve alıntısı gerçek koda uymalıdır. Düzeltme ancak statik doğrulamadan geçerse, test girdileri ancak geçerli JSON ise kabul edilir. Davranış ve hız LLM'e
 sorulmaz, Docker'da (ya da uyarılı yerel yedek modda) ölçülür. Ölçüm yalnızca denenen girdiler için geçerlidir.
@@ -46,7 +71,7 @@ testi vardır.
 | Yol | İçerik |
 |---|---|
 | `quality_studio/` | motor, kurallar, metrikler, yama, rapor, istatistik, benchmark, LLM katmanı, hibrit birleştirme, CLI |
-| `app.py` | tek Streamlit arayüzü |
+| `app.py` | Streamlit arayüzü (stil: `assets/style.css`, tema: `.streamlit/config.toml`) |
 | `tests/` | birim ve regresyon testleri |
 | `data/example_dataset.csv` | veri seti **format örneği** (bilimsel kanıt değil, bkz. teknik rapor §6) |
 | `examples/sample_target.py` | deneme dosyası |
