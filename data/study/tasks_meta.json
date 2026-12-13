@@ -1,0 +1,8 @@
+{
+  "source": "https://raw.githubusercontent.com/google-research/google-research/master/mbpp/mbpp.jsonl",
+  "split": "test",
+  "limit": 200,
+  "seed": 42,
+  "tasks": 200,
+  "prepared_at": "2026-12-13T17:32:19+00:00"
+}
