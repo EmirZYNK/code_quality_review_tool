@@ -145,7 +145,7 @@ APP_NAME = "Code Quality Studio"
 ASSETS = Path(__file__).resolve().parent / "assets"
 
 KEPT_STATE = (
-    "hy_after", "hy_cases", "llm_key", "llm_provider", "llm_model_name", "llm_live", "llm_consent",
+    "hy_after", "hy_cases", "llm_key", "llm_base_url", "llm_provider", "llm_model_name", "llm_live", "llm_consent",
     "hy_show_elim", "hy_mode", "hy_consent", "hy_repeats", "hy_allow_change", "hy_rounds",
     "proj_cases", "proj_llm_key", "proj_llm_model", "proj_max_turns", "proj_llm_live",
     "proj_consent", "proj_allow_change", "proj_bench_mode", "proj_bench_consent",
@@ -470,7 +470,7 @@ def _dynamic_tab() -> None:
 def _llm_settings() -> llm.Settings:
     ss = st.session_state
     return llm.Settings(provider=ss.get("llm_provider", "Anthropic Claude"), model=ss.get("llm_model_name", ""),
-                        api_key=ss.get("llm_key", ""))
+                        api_key=ss.get("llm_key", ""), base_url=ss.get("llm_base_url", ""))
 
 
 def _llm_intro() -> None:
@@ -484,7 +484,10 @@ def _llm_intro() -> None:
 
 def _llm_connection() -> tuple[llm.Settings, bool]:
     with st.expander("Bağlantı ayarları", expanded=not _llm_settings().resolved_key()):
-        st.selectbox("Sağlayıcı", list(llm.PROVIDERS), key="llm_provider")
+        provider = st.selectbox("Sağlayıcı", list(llm.PROVIDERS), key="llm_provider")
+        if llm.PROVIDERS.get(provider, {}).get("base_env"):
+            st.text_input("API adresi (base URL)", key="llm_base_url", placeholder="https://llm.okul.edu.tr/v1",
+                          help="OpenAI biçiminde /chat/completions sunan sunucunun adresi.")
         st.text_input("API anahtarı", type="password", key="llm_key")
         st.text_input("Model adı", key="llm_model_name")
         if st.button("Modelleri listele", key="llm_list_btn"):
@@ -1087,9 +1090,11 @@ def _show_csv_results(samples) -> None:
 
 def _dataset_tab() -> None:
     _page_header("Karşılaştırmalı değerlendirme", "İnsan ve YZ kodu",
-                 "İki kodu yan yana karşılaştırın veya etiketli bir veri setinde insan ve YZ kodunun sorun "
-                 "profillerini istatistiksel olarak sınayın (Mann-Whitney U, Cliff's delta, Fisher).")
-    t1, t2 = st.tabs(["İki Kodu Karşılaştır (İnsan vs YZ)", "Toplu Veri Seti (CSV)"])
+                 "Aynı görevlerin insan ve YZ çözümlerini eşleştirilmiş olarak karşılaştırın (MBPP çalışması: "
+                 "Wilcoxon, McNemar, Holm), iki kodu yan yana inceleyin ya da kendi CSV veri setinizi sınayın.")
+    t0, t1, t2 = st.tabs(["MBPP çalışması", "İki Kodu Karşılaştır (İnsan vs YZ)", "Toplu Veri Seti (CSV)"])
+    with t0:
+        _study_tab()
     with t1:
         _pair_compare_tab()
     with t2:
@@ -1111,6 +1116,59 @@ def _dataset_tab() -> None:
                 st.error("data/example_dataset.csv bulunamadı.")
                 return
             _show_csv_results(load_dataset(demo_path.read_bytes()))
+
+
+STUDY_RESULTS = Path(__file__).resolve().parent / "data" / "study" / "results.json"
+
+
+def _study_empty() -> None:
+    st.html('<div class="qs-empty"><h3>Henüz çalışma sonucu yok</h3>'
+            '<p>Aynı MBPP görevlerinin insan ve YZ çözümleri testlerle doğrulanıp eşleştirilmiş olarak karşılaştırılır. '
+            'Sonuç üretmek için README\'deki "İnsan vs YZ çalışması" adımlarını uygulayın.</p></div>')
+    st.code("python -m quality_studio.study prepare --limit 200\n"
+            "export QS_LLM_API_KEY='...'   # anahtar dosyaya yazılmaz\n"
+            "python -m quality_studio.study generate --provider \"OpenAI uyumlu (özel adres)\" "
+            "--base-url https://... --model ...\n"
+            "python -m quality_studio.study analyze", language="bash")
+
+
+def _study_metric_chart(model: dict) -> None:
+    rows = [{"Ölçüt": r["name"], "r": r["rank_biserial"],
+             "Sonuç": "anlamlı (p<0.05)" if r["p_holm"] < 0.05 else "anlamlı değil"} for r in model["metrics"]]
+    chart = alt.Chart(pd.DataFrame(rows)).mark_bar().encode(
+        x=alt.X("r:Q", title="Etki büyüklüğü r  (−: insan yüksek, +: YZ yüksek)", scale=alt.Scale(domain=[-1, 1])),
+        y=alt.Y("Ölçüt:N", sort=None, title=None),
+        color=alt.Color("Sonuç:N", scale=alt.Scale(domain=["anlamlı (p<0.05)", "anlamlı değil"],
+                                                   range=["#006BFF", "#C9D6E6"]),
+                        legend=alt.Legend(orient="top", title=None)),
+        tooltip=["Ölçüt", "r", "Sonuç"]).properties(height=34 * len(rows))
+    st.altair_chart(chart, width="stretch")
+
+
+def _study_tab() -> None:
+    if not STUDY_RESULTS.is_file():
+        _study_empty()
+        return
+    result = json.loads(STUDY_RESULTS.read_text(encoding="utf-8"))
+    meta = result.get("meta", {})
+    st.caption(f"MBPP {meta.get('split', '')} bölümü · {meta.get('tasks', '?')} görev · analiz "
+               f"{result.get('analyzed_at', '')[:10]} · insan çözümlerinin test geçme oranı "
+               f"%{result['human_pass_rate'] * 100:.1f}")
+    for model in result["models"]:
+        st.markdown(f"##### {model['label']}")
+        cols = st.columns(4)
+        cols[0].metric("Eşleşmiş çift", model["pairs"])
+        cols[1].metric("YZ test geçme oranı", f"%{model['pass_rate_ai'] * 100:.1f}")
+        cols[2].metric("YZ indeksi ROC AUC", model["detector_auc"])
+        cols[3].metric("İnsana neredeyse aynı çözüm", model["near_copies"])
+        _study_metric_chart(model)
+        st.dataframe([{"Ölçüt": r["name"], "Ortanca insan": r["median_human"], "Ortanca YZ": r["median_ai"],
+                       "r": r["rank_biserial"], "Etki": r["effect"], "p (Holm)": round(r["p_holm"], 4)}
+                      for r in model["metrics"]], hide_index=True, width="stretch")
+        st.dataframe([{"Kategori": c["category"], "İnsan": f"%{c['human_rate'] * 100:.1f}",
+                       "YZ": f"%{c['ai_rate'] * 100:.1f}", "p (Holm)": round(c["p_holm"], 4)}
+                      for c in model["categories"]], hide_index=True, width="stretch")
+    st.caption("Ayrıntılı tablo ve yöntem: docs/INSAN_VS_YZ_SONUCLARI.md")
 
 
 def _evaluation_tab() -> None:

@@ -57,6 +57,20 @@ PROVIDERS = {
         "default_model": "openrouter/free",
         "env": "OPENROUTER_API_KEY",
     },
+    "OpenAI": {
+        "kind": "openai",
+        "base": "https://api.openai.com/v1",
+        "default_model": "gpt-4.1-mini",
+        "env": "OPENAI_API_KEY",
+    },
+    # Okul/kurum sunucusu, vLLM, Open WebUI, LM Studio, Ollama vb.: OpenAI biçiminde /chat/completions sunan her adres.
+    "OpenAI uyumlu (özel adres)": {
+        "kind": "openai",
+        "base": "",
+        "default_model": "",
+        "env": "QS_LLM_API_KEY",
+        "base_env": "QS_LLM_BASE_URL",
+    },
 }
 
 CACHE_DIR = Path(os.environ.get("QS_LLM_CACHE", ".llm_cache"))
@@ -96,6 +110,7 @@ class Settings:
     provider: str = "Google Gemini"
     model: str = ""
     api_key: str = field(default="", repr=False)  # repr'de görünmez
+    base_url: str = ""  # yalnızca "OpenAI uyumlu (özel adres)" için; boşsa QS_LLM_BASE_URL ortam değişkeni
 
     def resolved_model(self) -> str:
         """Girilen model adı, boşsa sağlayıcının varsayılanı."""
@@ -104,6 +119,18 @@ class Settings:
     def resolved_key(self) -> str:
         """Girilen anahtar, boşsa ortam değişkeni."""
         return self.api_key.strip() or os.environ.get(PROVIDERS[self.provider]["env"], "")
+
+    def spec(self) -> dict:
+        """Sağlayıcı tanımı; özel adres verildiyse 'base' onunla değiştirilmiş kopya."""
+        spec = dict(PROVIDERS[self.provider])
+        custom = self.base_url.strip() or os.environ.get(spec.get("base_env", ""), "")
+        if custom:
+            spec["base"] = custom.rstrip("/")
+        if not spec["base"]:
+            raise LLMError("Bu sağlayıcı için API adresi (base URL) girilmedi, ör. https://llm.okul.edu.tr/v1")
+        if not spec["base"].startswith(("https://", "http://localhost", "http://127.0.0.1")):
+            raise LLMError("API adresi https:// ile başlamalı (yerel sunucu için http://localhost da olur).")
+        return spec
 
 
 # --------------------------------------------------------------------------- ağ katmanı
@@ -163,7 +190,7 @@ def _anthropic_headers(key: str) -> dict[str, str]:
 def list_models(settings: Settings, transport=_http) -> list[str]:
     """Anahtarın kullanabildiği, metin üretebilen modellerin adlarını döndürür."""
     key = _require_key(settings)
-    spec = PROVIDERS[settings.provider]
+    spec = settings.spec()
     if spec["kind"] == "gemini":
         data = transport(f"{spec['base']}/models?pageSize=200", {"x-goog-api-key": key}, None)
         names = [m["name"].removeprefix("models/") for m in data.get("models", [])
@@ -244,8 +271,10 @@ def _complete_openai(spec: dict, model: str, key: str, prompt: tuple[str, str], 
 def _complete(settings: Settings, system: str, user: str, transport=_http) -> str:
     """Sağlayıcıya tek bir istek gönderir, modelin düz metin yanıtını döndürür (JSON beklenir)."""
     key = _require_key(settings)
-    spec = PROVIDERS[settings.provider]
+    spec = settings.spec()
     model = settings.resolved_model()
+    if not model:
+        raise LLMError("Model adı girilmedi. 'Modelleri listele' ile geçerli bir ad seçin.")
     prompt = (system, user)
     if spec["kind"] == "gemini":
         return _complete_gemini(spec, model, key, prompt, transport)

@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased — İnsan vs YZ çalışması (MBPP)
+
+### Added
+- **`quality_studio/study.py`**: MBPP üzerinde eşleştirilmiş insan/YZ karşılaştırması. `prepare` (görev seçimi,
+  tekrarlanabilir tohum), `generate` (yedek modele geçmeyen, kaldığı yerden devam eden üretim; model, süre ve ham
+  yanıt kaydı), `check` (çözümleri testleriyle ayrı süreçte çalıştırma, önbellekli), `analyze` (Wilcoxon işaretli
+  sıra + eşleştirilmiş sıra-iki serili r, McNemar, Holm, YZ indeksi ROC AUC, ezber/benzerlik kontrolü) ve otomatik
+  Markdown rapor (`docs/INSAN_VS_YZ_SONUCLARI.md`).
+- LLM sağlayıcıları: **OpenAI** ve **OpenAI uyumlu (özel adres)** (okul/kurum sunucusu, vLLM, Open WebUI, Ollama).
+  Adres `https://` (yerelde `http://localhost`) olmalı; arayüzde "API adresi" alanı.
+- "İnsan vs YZ" sayfasında **MBPP çalışması** sekmesi: etki büyüklüğü grafiği ve tablolar (`data/study/results.json`).
+- `tests/test_study.py` (15 test; sahte sağlayıcı ve elle yazılmış görevlerle).
+
 ## Unreleased — Kalite geçmişi (Git zaman çizelgesi)
 
 ### Added
