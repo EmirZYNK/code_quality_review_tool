@@ -142,6 +142,10 @@ PAIR_EXAMPLES = {
 
 # All styling lives in assets/style.css (Calendly-inspired light theme); design changes go there.
 _STYLE_PATH = Path(__file__).resolve().parent / "assets" / "style.css"
+# Logo as inline SVG: the old '◈' character is missing from many system fonts (shown as a box on Ubuntu).
+_LOGO_SVG = ('<svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><rect x="4" y="4" width="18" height="18" '
+             'rx="4" transform="rotate(45 13 13)" fill="#006BFF"/><rect x="9" y="9" width="8" height="8" rx="2" '
+             'transform="rotate(45 13 13)" fill="#fff"/></svg>')
 _APP_CSS = f"<style>{_STYLE_PATH.read_text(encoding='utf-8')}</style>"
 
 KEPT_STATE = (
@@ -248,10 +252,10 @@ def _impact_tables(effect: dict) -> None:
 def _impact_downloads(before: str, after: str, effect: dict) -> None:
     with st.expander("Birleşik diff"):
         st.code(unified_diff(before, after) or "Değişiklik yok", language="diff")
-    st.download_button("İyileştirilmiş .py dosyasını indir", after, file_name="improved.py", mime="text/x-python")
-    st.download_button("HTML raporunu indir", to_html((before, analyze(before)), (after, analyze(after))),
+    st.download_button("Düzeltilmiş kodu indir (.py)", after, file_name="improved.py", mime="text/x-python")
+    st.download_button("Raporu indir (HTML)", to_html((before, analyze(before)), (after, analyze(after))),
                        file_name="quality_report.html", mime="text/html")
-    st.download_button("Etki JSON'unu indir", json.dumps(effect, indent=2, ensure_ascii=False),
+    st.download_button("Etki verisini indir (JSON)", json.dumps(effect, indent=2, ensure_ascii=False),
                        file_name="impact.json")
 
 
@@ -290,7 +294,7 @@ def _patch_panel(source: str, patches: list[dict]) -> str | None:
             st.error(str(exc))
         else:
             _patch_preview(source, preview)
-    if not st.button("Seçili düzeltmeleri uygula", disabled=preview is None):
+    if not st.button("Düzeltmeleri uygula", disabled=preview is None):
         return None
     return preview
 
@@ -402,8 +406,8 @@ def _dynamic_sources() -> tuple[str, str]:
     st.session_state.setdefault("dyn_before", snapshot)
     st.session_state.setdefault("dyn_after", st.session_state.get("after_edit") or snapshot)
     b1, b2 = st.columns(2)
-    b1.button("Hibrit İnceleme sürümlerini al", on_click=_use_review_versions)
-    b2.button("Hazır örneği yükle (döngüde liste birleştirme)", on_click=_load_demo)
+    b1.button("Tek dosya sayfasındaki kodu al", on_click=_use_review_versions)
+    b2.button("Örnek kodu yükle", on_click=_load_demo)
     left, right = st.columns(2)
     before = left.text_area("Önce sürümü", key="dyn_before", height=220)
     after = right.text_area("Sonra sürümü", key="dyn_after", height=220)
@@ -470,7 +474,7 @@ def _benchmark_result(result: dict, before: str = "", after: str = "") -> None:
     st.info(f"**Süre:** {summary['time_verdict']} · **Bellek:** {summary['memory_verdict']}")
     if before and after:
         _static_vs_dynamic(before, after, result)
-    st.download_button("Ölçüm JSON'unu indir", json.dumps(result, indent=2, ensure_ascii=False),
+    st.download_button("Ölçüm verisini indir (JSON)", json.dumps(result, indent=2, ensure_ascii=False),
                        file_name="benchmark.json")
 
 
@@ -655,7 +659,7 @@ def _render_tree_node(node: dict, index: dict, depth: int = 0, prefix: str = "")
 
 
 def _left_project_sidebar() -> None:
-    st.markdown('<div class="qs-left-rail qs-brand-side">◈ Aatron</div>'
+    st.markdown(f'<div class="qs-left-rail qs-brand-side">{_LOGO_SVG}Aatron</div>'
                 '<div class="qs-rail-title">Explorer · Proje ZIP</div>', unsafe_allow_html=True)
     archive = st.file_uploader("Proje ZIP dosyası", type=["zip"], key="project_zip", label_visibility="collapsed")
     if archive is not None:
@@ -666,12 +670,13 @@ def _left_project_sidebar() -> None:
                 st.session_state["proj_zip_sig"] = sig
             except ValueError as exc:
                 st.error(str(exc))
-    if st.button("Projeyi tara", disabled=archive is None, key="proj_scan_btn", use_container_width=True) and archive:
+    if st.button("Projeyi tara", icon=":material/search:", disabled=archive is None, key="proj_scan_btn", use_container_width=True) and archive:
         try:
             _set_project_files(scan_archive(archive.getvalue()))
         except ValueError as exc:
             st.error(str(exc))
-    if st.button("Hazır çok dosyalı örnek projeyi yükle", key="proj_demo_btn", use_container_width=True):
+    if st.button("Örnek projeyi aç", icon=":material/folder_open:", key="proj_demo_btn", use_container_width=True,
+                 help="Üç dosyalı hazır bir örnek projeyi yükler."):
         _set_project_files(_demo_project_entries())
         st.rerun()
     index = st.session_state.get("proj_index")
@@ -707,41 +712,31 @@ def _right_api_panel() -> None:
     ss.setdefault("right_api_open", not bool(cur_key))
     is_open = ss["right_api_open"]
     has_key = bool(cur_key.strip())
-    arrow = "▾" if is_open else "▸"
-    status_tag = " (Kayıtlı)" if has_key else " (Gerekli)"
+    status_tag = " (kayıtlı)" if has_key else " (girilmedi)"
     st.markdown('<div class="qs-divider"></div>', unsafe_allow_html=True)
-    if st.button(f"{arrow} 🔑 LLM Anahtarı{status_tag}", key="right_api_toggle", use_container_width=True):
+    if st.button(f"LLM anahtarı{status_tag}", icon=":material/key:", key="right_api_toggle", use_container_width=True):
         ss["right_api_open"] = not is_open
         st.rerun()
     if is_open:
         st.text_input("Anthropic API Anahtarı", type="password", key="right_api_key_in",
                       on_change=_on_api_key_change, placeholder="sk-ant-...")
         st.text_input("Model", key="right_api_model_in", on_change=_sync_api_inputs)
-        if st.button("Kaydet ve Gizle", key="right_api_save", use_container_width=True):
+        if st.button("Kaydet", key="right_api_save", use_container_width=True):
             _sync_api_inputs()
             ss["right_api_open"] = False
             st.rerun()
 
 
-def _nav_button(label: str, page_id: str, indent: bool = False) -> None:
+def _nav_button(label: str, page_id: str, icon: str | None = None) -> None:
     active = st.session_state.get("active_page", DEFAULT_PAGE) == page_id
-    target = st
-    if indent:
-        _, target = st.columns([0.1, 0.9])
-    if target.button(label, key=f"nav_{page_id}", type="primary" if active else "secondary", use_container_width=True):
+    if st.button(label, key=f"nav_{page_id}", icon=icon, type="primary" if active else "secondary",
+                 use_container_width=True):
         st.session_state["active_page"] = page_id
         st.rerun()
 
 
-def _nav_group(label: str, state_key: str, items: list[tuple[str, str]]) -> None:
-    expanded = st.session_state.get(state_key, False)
-    arrow = "▾" if expanded else "▸"
-    if st.button(f"{arrow} {label}", key=f"grp_{state_key}", use_container_width=True):
-        st.session_state[state_key] = not expanded
-        st.rerun()
-    if expanded:
-        for item_label, page_id in items:
-            _nav_button(item_label, page_id, indent=True)
+def _nav_section(title: str) -> None:
+    st.markdown(f'<div class="qs-nav-title">{escape(title)}</div>', unsafe_allow_html=True)
 
 
 def _right_status_footer() -> None:
@@ -765,21 +760,18 @@ def _right_status_footer() -> None:
 def _right_nav_sidebar() -> None:
     st.markdown('<div class="qs-right-rail qs-rail-title">Sayfalar</div>', unsafe_allow_html=True)
     st.session_state.setdefault("active_page", DEFAULT_PAGE)
-    _nav_button("Ana sayfa", "ana_sayfa")
-    st.session_state.setdefault("nav_exp_proj", True)
-    st.session_state.setdefault("nav_exp_guide", False)
-    _nav_group("Proje ve Değerlendirme", "nav_exp_proj", [
-        ("Proje (ZIP)", "proj_zip"),
-        ("İnsan vs YZ", "proj_ai_cmp"),
-        ("Kural Değerlendirmesi", "proj_eval"),
-    ])
-    _nav_button("Hibrit İnceleme", "hybrid")
-    _nav_group("Katmanlar ve Sunum Rehberi", "nav_exp_guide", [
-        ("Sunum rehberi", "guide_info"),
-        ("Statik katman", "guide_static"),
-        ("Dinamik katman (elle ölçüm)", "guide_dynamic"),
-        ("LLM katmanı", "guide_llm"),
-    ])
+    _nav_button("Ana sayfa", "ana_sayfa", ":material/home:")
+    _nav_section("İncele")
+    _nav_button("Tek dosya", "hybrid", ":material/description:")
+    _nav_button("Proje (ZIP)", "proj_zip", ":material/folder_zip:")
+    _nav_section("Ölç ve karşılaştır")
+    _nav_button("İnsan vs YZ", "proj_ai_cmp", ":material/compare_arrows:")
+    _nav_button("Kural doğruluğu", "proj_eval", ":material/fact_check:")
+    _nav_section("Nasıl çalışır")
+    _nav_button("Sunum rehberi", "guide_info", ":material/co_present:")
+    _nav_button("Statik katman", "guide_static", ":material/account_tree:")
+    _nav_button("Dinamik katman", "guide_dynamic", ":material/speed:")
+    _nav_button("LLM katmanı", "guide_llm", ":material/smart_toy:")
     _right_api_panel()
     _right_status_footer()
 
@@ -1068,7 +1060,7 @@ def _render_tab_row(chunk: list[str], active_tab: str, include_home: bool) -> No
     idx = 0
     if include_home:
         cols[0].markdown('<div class="qs-tabbar"></div>', unsafe_allow_html=True)
-        if cols[0].button("◈ Proje Özeti", key="vstab_home",
+        if cols[0].button("Proje Özeti", key="vstab_home",
                           type="primary" if active_tab == "__home__" else "secondary", use_container_width=True):
             st.session_state["active_center_tab"] = "__home__"
             st.rerun()
@@ -1124,8 +1116,8 @@ def _project_tab() -> None:
     if not files or not index:
         st.markdown(
             '<div class="qs-empty-box">'
-            '<h3>◈ Aatron · Proje ve Değerlendirme</h3>'
-            '<p>Sol panelden bir .zip projesi yükleyin veya örnek projeyi açın.</p>'
+            '<h3>Proje İnceleme</h3>'
+            '<p>Soldaki panelden projenizin .zip dosyasını seçin ya da <b>Örnek projeyi aç</b> düğmesine basın.</p>'
             '</div>',
             unsafe_allow_html=True,
         )
@@ -1215,7 +1207,7 @@ def _pair_compare_tab() -> None:
     st.session_state.setdefault("cmp_right", default_pair[1])
     c1, c2 = st.columns([3, 1])
     c1.selectbox("Hazır örnek çifti", list(PAIR_EXAMPLES), key="cmp_preset")
-    c2.button("Seçili örneği yükle", on_click=_load_pair_example, key="cmp_load_btn")
+    c2.button("Örneği yükle", on_click=_load_pair_example, key="cmp_load_btn")
     left_col, right_col = st.columns(2)
     code_a = left_col.text_area("Kod A", key="cmp_left", height=270)
     code_b = right_col.text_area("Kod B", key="cmp_right", height=270)
@@ -1247,7 +1239,7 @@ def _show_csv_results(samples) -> None:
         d2.metric("Precision", bm["precision"] or 0)
         d3.metric("Recall", bm["recall"] or 0)
         d4.metric("F1", bm["f1"] or 0)
-    st.download_button("Değerlendirme JSON'unu indir", json.dumps(result, indent=2, ensure_ascii=False),
+    st.download_button("Sonuçları indir (JSON)", json.dumps(result, indent=2, ensure_ascii=False),
                        file_name="evaluation.json")
 
 
@@ -1258,8 +1250,8 @@ def _dataset_tab() -> None:
     with t2:
         upload = st.file_uploader("Veri seti CSV", type=["csv"], key="dataset")
         c1, c2 = st.columns(2)
-        run_uploaded = c1.button("Veri setini değerlendir", disabled=upload is None)
-        run_demo = c2.button("Örnek veri setini değerlendir (data/example_dataset.csv)")
+        run_uploaded = c1.button("Veri setini analiz et", disabled=upload is None)
+        run_demo = c2.button("Örnek veriyle dene")
         if run_uploaded and upload is not None:
             if upload.size > 5_000_000:
                 st.error("CSV en fazla 5 MB olabilir")
@@ -1278,7 +1270,7 @@ def _dataset_tab() -> None:
 
 def _evaluation_tab() -> None:
     st.subheader("Kural Değerlendirmesi")
-    if not st.button("Kural değerlendirmesini çalıştır"):
+    if not st.button("Değerlendirmeyi başlat"):
         return
     report = evaluate()
     micro = report["micro"]
@@ -1458,7 +1450,7 @@ def _hybrid_llm_step(snapshot: str, findings: list[dict], settings: llm.Settings
         st.info("LLM için API anahtarınızı bağlantı ayarlarına girin.")
     consent = st.checkbox("Bu kodun seçili sağlayıcıya gönderileceğini anlıyorum", key="llm_consent")
     ready = has_key and consent
-    if st.button("Hibrit incelemeyi çalıştır (LLM doğrular, açıklar, düzeltir)", key="hy_run",
+    if st.button("LLM ile incele", key="hy_run", help="LLM bulguları doğrular ya da eler, açıklar ve düzeltme önerir.",
                  disabled=not ready) and _hybrid_run(snapshot, findings, settings, live):
         st.rerun()
     if review:
@@ -1590,7 +1582,8 @@ def _hybrid_measure(snapshot: str, after: str, review) -> None:
     repeats = st.slider("Tekrar sayısı", 3, 40, key="hy_repeats")
     if error:
         st.error(error)
-    if st.button("Önerilen düzeltmeyi ölçerek doğrula", key="hy_bench_run", disabled=not consent or bool(error)):
+    if st.button("Düzeltmeyi çalıştırıp ölç", key="hy_bench_run", disabled=not consent or bool(error),
+                 help="Önerilen düzeltmeyi çalıştırır; sonucun aynı kaldığını ve hızını ölçer."):
         with st.spinner(SPINNER_TEXT):
             result = benchmark(snapshot, after, function, cases[0]["args"], cases[0]["kwargs"],
                                BenchmarkOptions(repeats=repeats, mode=mode, timeout=60), cases=cases)
@@ -1622,7 +1615,7 @@ def _hybrid_verdict(code: str, after: str, cards: list[dict], check: dict | None
     meta = {"source": stored.get("source"), "model": stored.get("model")}
     extras = (review or {}).get("data", {}).get("ek_sorunlar")
     report = hybrid.hybrid_report(code, after or None, cards, check, dyn, meta, extras)
-    st.download_button("Hibrit raporu indir (JSON)", json.dumps(report, indent=2, ensure_ascii=False),
+    st.download_button("İnceleme raporunu indir (JSON)", json.dumps(report, indent=2, ensure_ascii=False),
                        file_name="hybrid_report.json")
 
 
@@ -1653,7 +1646,8 @@ def _hybrid_refine(snapshot: str, after: str, findings: list[dict], settings: ll
     runner = _hybrid_dynamic_runner(snapshot)
     st.session_state.setdefault("hy_rounds", hybrid.MAX_REFINE_ROUNDS)
     rounds = st.slider("Maksimum tur", 1, hybrid.MAX_REFINE_ROUNDS, key="hy_rounds")
-    if not st.button("Kabul edilene kadar geri bildirimle düzelttir", key="hy_refine_btn", disabled=not ready):
+    if not st.button("Yeniden düzelttir", key="hy_refine_btn", disabled=not ready,
+                     help="Kabul edilene kadar geri bildirimle yeniden düzelttirir."):
         return
     with st.spinner("LLM geri bildirimle düzeltiyor..."):
         outcome = hybrid.auto_refine(snapshot, after, findings, settings, run_dynamic=runner, rounds=rounds,
@@ -1680,7 +1674,7 @@ def _hybrid_tab() -> None:
     pending = st.session_state.pop("hy_pending_after", None)
     if pending is not None:
         st.session_state["hy_after"], st.session_state["hy_after_for"] = pending
-    st.subheader("Hibrit İnceleme")
+    st.subheader("Tek Dosya İnceleme")
     snapshot, result = _hybrid_analysis()
     if result is None:
         return
@@ -1740,7 +1734,7 @@ def _home_page() -> None:
     text_col, visual_col = st.columns([1, 1.05], gap="large", vertical_alignment="center")
     with text_col:
         st.markdown(landing.hero_text(), unsafe_allow_html=True)
-        b1, b2, _ = st.columns([1, 1, 0.25])
+        b1, b2 = st.columns(2)
         b1.button("Tek dosya incele", type="primary", key="lp_go_hybrid", on_click=functools.partial(_go, "hybrid"),
                   use_container_width=True)
         b2.button("Proje (ZIP) incele", key="lp_go_project", on_click=functools.partial(_go, "proj_zip"),
@@ -1777,7 +1771,7 @@ def _preserve_state() -> None:
 
 
 def _main() -> None:
-    st.set_page_config(page_title="Aatron", page_icon="◈", layout="wide")
+    st.set_page_config(page_title="Aatron", page_icon=":material/code_blocks:", layout="wide")
     st.markdown(_APP_CSS, unsafe_allow_html=True)
     _preserve_state()
     left_col, center_col, right_col = st.columns([1.32, 4.36, 1.32], gap="small")
