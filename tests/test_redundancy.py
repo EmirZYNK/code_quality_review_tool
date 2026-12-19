@@ -79,5 +79,42 @@ class RedundantPlaceholderTests(unittest.TestCase):
                 self.assertEqual(red_findings(code), [])
 
 
+
+_TOTAL = (
+    "def {name}({arg}):\n"
+    "    {acc} = 0\n"
+    "    for {item} in {arg}:\n"
+    "        if {item} > 0:\n"
+    "            {acc} += {item} * 2\n"
+    "    return {acc}\n\n"
+)
+
+
+class DuplicateFunctionTests(unittest.TestCase):
+    def test_renamed_copy_is_reported_with_its_own_message(self):
+        code = (_TOTAL.format(name="_a", arg="items", acc="total", item="i")
+                + _TOTAL.format(name="_b", arg="values", acc="acc", item="v"))
+        findings = [f for f in analyze(code).findings if f.rule == "RED004"]
+        self.assertEqual([f.line for f in findings], [8])
+        self.assertIn("yalnızca değişken adları farklı", findings[0].message)
+
+    def test_exact_copy_keeps_the_original_message(self):
+        code = _TOTAL.format(name="_a", arg="items", acc="t", item="i") * 1 + \
+            _TOTAL.format(name="_b", arg="items", acc="t", item="i")
+        message = next(f.message for f in analyze(code).findings if f.rule == "RED004")
+        self.assertIn("gövdesi", message)
+
+    def test_same_shape_calling_different_helpers_is_not_a_duplicate(self):
+        template = ("def {name}(rows):\n    out = []\n    for row in rows:\n        if row:\n"
+                    "            out.append({helper}(row) * 2)\n    return out\n\n")
+        code = template.format(name="_a", helper="parse") + template.format(name="_b", helper="validate")
+        self.assertNotIn("RED004", [rule for rule, _ in red_findings(code)])
+
+    def test_swapped_roles_of_variables_are_not_a_duplicate(self):
+        first = "def _a(x, y):\n    for i in range(10):\n        if i > x:\n            y += i * 2\n    return x - y\n\n"
+        second = "def _b(x, y):\n    for i in range(10):\n        if i > y:\n            x += i * 2\n    return x - y\n\n"
+        self.assertNotIn("RED004", [rule for rule, _ in red_findings(first + second)])
+
+
 if __name__ == "__main__":
     unittest.main()
