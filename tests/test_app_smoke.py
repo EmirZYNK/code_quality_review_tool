@@ -130,7 +130,7 @@ class AppSmokeTests(unittest.TestCase):
         self.assertIn("FunctionDef", tree)
 
     def test_review_fix_and_impact_flow(self):
-        fake = FakeStreamlit(pressed={"Kodu analiz et", "Seçili düzeltmeleri uygula"}, checked=True)
+        fake = FakeStreamlit(pressed={"Kodu analiz et", "Düzeltmeleri uygula"}, checked=True)
         _run_app(fake)
         self.assertTrue(fake.session_state.get("hy_after"))
         self.assertEqual(fake.logged("error"), [])
@@ -148,7 +148,7 @@ class AppSmokeTests(unittest.TestCase):
         self.assertTrue(fake.session_state.get("bench_result"))
 
     def test_dynamic_tab_demo_and_local_mode_run(self):
-        fake = FakeStreamlit(pressed={"Hazır örneği yükle (döngüde liste birleştirme)"}, checked=True)
+        fake = FakeStreamlit(pressed={"Örnek kodu yükle"}, checked=True)
         _run_app(fake)
         self.assertIn("def build", fake.session_state["dyn_before"])
         self.assertEqual(fake.session_state["bench_args"], "[3000]")
@@ -181,8 +181,8 @@ class AppSmokeTests(unittest.TestCase):
 
     def test_hybrid_llm_then_measure_flow_with_mocked_layers(self):
         from quality_studio import llm
-        button = "Hibrit incelemeyi çalıştır (LLM doğrular, açıklar, düzeltir)"
-        fake = FakeStreamlit(pressed={"Kodu analiz et", button, "Önerilen düzeltmeyi ölçerek doğrula"}, checked=True)
+        button = "LLM ile incele"
+        fake = FakeStreamlit(pressed={"Kodu analiz et", button, "Düzeltmeyi çalıştırıp ölç"}, checked=True)
         fake.session_state["llm_key"] = "test-anahtari"
         result = {"ok": True, "mode": "docker", "cases_total": 1, "cases_same": 1, "headline_case": "tipik",
                   "cases": [{"label": "tipik", "same": True, "timed": True, "kind": "ok",
@@ -213,7 +213,7 @@ class AppSmokeTests(unittest.TestCase):
         self.assertIn("fonksiyon yok", warnings)
 
     def test_hybrid_invalid_test_input_json_is_reported_not_run(self):
-        fake = FakeStreamlit(pressed={"Kodu analiz et", "Önerilen düzeltmeyi ölçerek doğrula"}, checked=True)
+        fake = FakeStreamlit(pressed={"Kodu analiz et", "Düzeltmeyi çalıştırıp ölç"}, checked=True)
         fake.session_state["hy_after"] = "def process(value):\n    return 1\n"
         fake.session_state["hy_cases"] = "[bozuk"
         with mock.patch("quality_studio.benchmark.benchmark") as bench:
@@ -254,7 +254,7 @@ class AppSmokeTests(unittest.TestCase):
                  "fix": "f", "status": "unverified", "ast_rules": []}
         data = {**self._llm_data(), "kod": None, "degisiklik_yok": True, "test_girdileri": [], "fonksiyon": None,
                 "aciklamalar": notes, "ek_sorunlar": [extra], "reddedilen_ek": 1, "reddedilen_karar": 0}
-        button = "Hibrit incelemeyi çalıştır (LLM doğrular, açıklar, düzeltir)"
+        button = "LLM ile incele"
         fake = FakeStreamlit(pressed={"Kodu analiz et", button}, checked=True)
         fake.session_state.update(editor=code, llm_key="test-anahtari")
         with mock.patch("quality_studio.hybrid.review_and_fix", return_value=llm.Outcome(data, "canlı", "m")):

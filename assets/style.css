@@ -71,10 +71,9 @@ html, body, [data-testid="stAppViewContainer"], .stApp, [data-testid="stMain"] {
 
 /* ---------------------------------------------------------------- Yan paneller */
 .qs-brand-side {
-  display: flex; align-items: center; gap: 8px; font-size: 1.35rem; font-weight: 800; letter-spacing: -.02em;
+  display: flex; align-items: center; gap: 10px; font-size: 1.45rem; font-weight: 800; letter-spacing: -.02em;
   color: var(--navy); padding: 0 4px 14px; margin-bottom: 12px; border-bottom: 1px solid var(--border);
 }
-.qs-brand-side::first-letter { color: var(--blue); }
 .qs-rail-title { font-size: 11px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase;
   color: var(--text) !important; margin: 6px 4px 10px; }
 .qs-divider { height: 1px; background: var(--border); margin: 14px 0; }
@@ -333,3 +332,76 @@ li[role="option"], li[role="option"] * { color: var(--navy) !important; }
   .lp-metrics { grid-template-columns: repeat(2, 1fr); }
   .lp-steps, .lp-classes { grid-template-columns: 1fr 1fr; }
 }
+
+
+/* ================================================================ Sade ve büyük düzen
+   Butonlar daha büyük ve okunaklı; menü bölüm başlıklarıyla düz liste; ekran daha dolgun. */
+html { font-size: 17px; }
+.stApp, [data-testid="stMarkdownContainer"] p, [data-testid="stMarkdownContainer"] li { font-size: 1rem; }
+
+/* Bütün butonlar: daha yüksek, daha geniş, daha büyük yazı */
+button[kind="secondary"], button[data-testid="stBaseButton-secondary"], [data-testid="stDownloadButton"] button,
+button[kind="primary"], button[data-testid="stBaseButton-primary"] {
+  min-height: 48px !important; padding: 10px 22px !important; gap: 8px !important;
+}
+button[kind="secondary"] p, button[data-testid="stBaseButton-secondary"] p, [data-testid="stDownloadButton"] button p,
+button[kind="primary"] p, button[data-testid="stBaseButton-primary"] p { font-size: 15.5px !important; }
+/* Orta alandaki ana eylem butonları (Kodu analiz et, LLM ile incele, ...) bir boy daha büyük */
+[data-testid="stColumn"]:has(.qs-center-stage) button[kind="primary"],
+[data-testid="stColumn"]:has(.qs-center-stage) button[data-testid="stBaseButton-primary"] {
+  min-height: 54px !important; padding: 12px 28px !important; box-shadow: 0 6px 16px rgba(0, 107, 255, .22) !important;
+}
+[data-testid="stColumn"]:has(.qs-center-stage) button[kind="primary"] p,
+[data-testid="stColumn"]:has(.qs-center-stage) button[data-testid="stBaseButton-primary"] p { font-size: 16.5px !important; }
+button [data-testid="stIconMaterial"] { font-size: 21px !important; }
+
+/* Sağ menü: bölüm başlıkları, simgeli ve sola hizalı satırlar */
+.qs-nav-title { font-size: 11.5px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase;
+  color: #8BA0B8; margin: 18px 6px 0; padding-bottom: 14px; line-height: 1.2; }
+[data-testid="stColumn"]:has(.qs-right-rail) .stButton button { min-height: 46px !important; padding: 8px 16px !important; }
+[data-testid="stColumn"]:has(.qs-right-rail) .stButton button p { font-size: 15.5px !important; }
+[data-testid="stColumn"]:has(.qs-right-rail) .stButton button > div { justify-content: flex-start !important; width: 100%; }
+[data-testid="stColumn"]:has(.qs-right-rail) [data-testid="stVerticalBlock"] { gap: 6px !important; }
+[data-testid="stColumn"]:has(.qs-right-rail) button[kind="secondary"] [data-testid="stIconMaterial"] { color: #8BA0B8 !important; }
+
+/* Sol panel butonları da sola hizalı ve simgeli */
+[data-testid="stColumn"]:has(.qs-left-rail) .stButton button > div { justify-content: flex-start !important; width: 100%; }
+[data-testid="stColumn"]:has(.qs-left-rail) [data-testid="stIconMaterial"] { color: var(--blue) !important; }
+
+/* Dosya yükleme alanı: Türkçe ve sade ("Upload" / "200MB per file" yerine) */
+[data-testid="stFileUploaderDropzone"] { padding: 18px !important; }
+[data-testid="stFileUploaderDropzone"] button { min-height: 44px !important; white-space: nowrap !important; }
+[data-testid="stFileUploaderDropzone"] button [data-testid="stMarkdownContainer"] { display: none !important; }
+[data-testid="stFileUploaderDropzone"] button::after { content: "Dosya seç"; font-size: 15px; font-weight: 700; color: var(--navy); }
+[data-testid="stFileUploaderDropzone"] button svg, [data-testid="stFileUploaderDropzone"] button [data-testid="stIconMaterial"] {
+  font-size: 20px !important; width: 20px; height: 20px; margin-right: 6px; }
+[data-testid="stFileUploaderDropzoneInstructions"] small, [data-testid="stFileUploaderDropzoneInstructions"] span { font-size: 0 !important; }
+[data-testid="stFileUploaderDropzoneInstructions"] small::after, [data-testid="stFileUploaderDropzoneInstructions"] span::after {
+  content: "ya da buraya sürükleyin"; font-size: 13.5px; color: var(--text); }
+
+/* Kartlar ve sayılar biraz daha iri: ekran dolgun görünsün */
+[data-testid="stMetric"] { padding: 20px 22px; }
+[data-testid="stMetricValue"], [data-testid="stMetricValue"] > div { font-size: 2.1rem !important; line-height: 1.15 !important; }
+[data-testid="stMetricLabel"], [data-testid="stMetricLabel"] p, [data-testid="stMetricLabel"] div {
+  font-size: 14px !important; white-space: normal !important; overflow: visible !important; text-overflow: clip !important; }
+/* Sağ paneldeki "Kaydet" gerçek bir buton gibi görünsün */
+[data-testid="stColumn"]:has(.qs-right-rail) .st-key-right_api_save button[kind="secondary"],
+[data-testid="stColumn"]:has(.qs-right-rail) .st-key-right_api_save button[data-testid="stBaseButton-secondary"] {
+  background: #FFFFFF !important; border-color: var(--border) !important; }
+/* Proje sayfasının üst sekmeleri tek satırda */
+[data-testid="stColumn"]:has(.qs-center-stage) [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"] .qs-tabbar) .stButton button p {
+  white-space: nowrap !important; overflow: visible !important; }
+[data-testid="stColumn"]:has(.qs-center-stage) [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"] .qs-tabbar) [data-testid="stMarkdownContainer"] {
+  overflow: visible !important; text-overflow: clip !important; }
+.st-key-right_api_save button > div { justify-content: center !important; }
+/* Sayı kutularının değeri büyük kalsın (genel paragraf boyutu kuralının istisnası) */
+[data-testid="stMetricValue"] p { font-size: inherit !important; font-weight: 800 !important; line-height: 1.15 !important; }
+/* Ana sayfa butonları tek satırda kalsın */
+.st-key-lp_go_hybrid button, .st-key-lp_go_project button { padding-left: 18px !important; padding-right: 18px !important; }
+.st-key-lp_go_hybrid button, .st-key-lp_go_project button { width: 100% !important; }
+.st-key-lp_go_hybrid button p, .st-key-lp_go_project button p { white-space: nowrap !important; overflow: visible !important; font-size: 15.5px !important; }
+.st-key-lp_go_hybrid [data-testid="stMarkdownContainer"], .st-key-lp_go_project [data-testid="stMarkdownContainer"] {
+  overflow: visible !important; text-overflow: clip !important; }
+.qs-card { padding: 16px 20px; }
+.qs-card p { font-size: 15px; }
+[data-testid="stColumn"]:has(.qs-center-stage), [data-testid="column"]:has(.qs-center-stage) { padding-left: 44px !important; padding-right: 44px !important; }

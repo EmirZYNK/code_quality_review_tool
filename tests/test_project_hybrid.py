@@ -245,7 +245,7 @@ class ProjectBenchmarkTests(unittest.TestCase):
 
     def test_app_smoke_loads_demo_project(self):
         from tests.test_app_smoke import FakeStreamlit, _run_app
-        fake = FakeStreamlit(pressed={"Hazır çok dosyalı örnek projeyi yükle"})
+        fake = FakeStreamlit(pressed={"Örnek projeyi aç"})
         _run_app(fake)
         self.assertEqual(fake.logged("error"), [])
         self.assertIn("proj_index", fake.session_state)
