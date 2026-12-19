@@ -552,3 +552,28 @@ b.warn { background: var(--amber-soft); color: var(--amber); }
    Sitede kod gösteren her yer (kod alanı, st.code, satır içi kod, ana sayfa görselleri) aynı yazı tipini kullanır. */
 code, pre, kbd, samp, [data-testid="stCode"] code, [data-testid="stCode"] pre, [data-testid="stCode"] span,
 [data-testid="stMarkdownContainer"] code, [data-testid="stTextArea"] textarea { font-family: var(--code-font) !important; }
+
+/* ================================================================ Tablolar: hepsi HTML, sitenin temasıyla aynı
+   (st.dataframe tuvale çizdiği için tarayıcının koyu modunda beyaz kalıyordu). Daha büyük yazı, renkli rozetler. */
+.qs-table-wrap { border-radius: 16px; box-shadow: 0 1px 4px rgba(11, 53, 88, .05); margin: 6px 0 18px; }
+.qs-glass-table { font-size: 14.5px; }
+.qs-glass-table thead th { background: var(--blue-soft); color: var(--navy); font-size: 12.5px; font-weight: 800;
+  text-transform: uppercase; letter-spacing: .05em; padding: 12px 14px; border-bottom: 1px solid #C9DCF5; }
+.qs-glass-table tbody td { padding: 11px 14px; vertical-align: top; line-height: 1.5; }
+.qs-glass-table tbody tr:nth-child(even) td { background: #FAFCFE; }
+.qs-glass-table tbody tr:hover td { background: var(--blue-soft); }
+.qs-glass-table td.num { text-align: right; font-family: var(--code-font); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.qs-glass-table td .qs-pill { font-size: 12.5px; padding: 4px 12px; white-space: nowrap; display: inline-block; }
+.qs-pill.bad { background: var(--red-soft); color: #C2272D; }
+.qs-pill.warn { background: var(--amber-soft); color: var(--amber); }
+.qs-pill.low { background: var(--blue-soft); color: var(--blue); }
+/* Büyük tablo (ör. statik doğrulama kontrolleri): daha iri yazı, kalın ilk sütun, büyük rozetler */
+.qs-table-wrap.big { border-width: 1.5px; box-shadow: var(--shadow); }
+.qs-glass-table.big { font-size: 16px; }
+.qs-glass-table.big thead th { font-size: 13.5px; padding: 14px 18px; }
+.qs-glass-table.big tbody td { padding: 15px 18px; }
+.qs-glass-table.big tbody td:first-child { font-weight: 700; color: var(--navy); }
+.qs-glass-table.big td .qs-pill { font-size: 14px; padding: 6px 14px; }
+/* Kod alanları (Sonra sürümü, kaynak kod, Kod A/B) st.code ile aynı boyda */
+[data-testid="stTextArea"] textarea { font-size: 14.5px !important; line-height: 1.6 !important; }
+.qs-table-wrap .qs-glass-table { margin: 0 !important; }

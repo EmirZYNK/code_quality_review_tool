@@ -166,7 +166,7 @@ class AppSmokeTests(unittest.TestCase):
                   "after": {"median_ms": 1.0, "median_peak_bytes": 1024}}
         with mock.patch("quality_studio.benchmark.benchmark", return_value=result):
             _run_app(fake)
-        tables = [str(a) for a in fake.logged("table")]
+        tables = [str(a) for a in fake.logged("markdown")]  # tables are HTML now (follow the page theme)
         self.assertTrue(any("Dinamik (çalıştırma)" in t for t in tables))
         self.assertEqual(fake.logged("error"), [])
 
@@ -271,7 +271,7 @@ class AppSmokeTests(unittest.TestCase):
         self.assertIn("Girdi sabit bir metin.", markdown)
         self.assertIn("Elenen bulgular", markdown)                     # silinmedi, ayrı grupta duruyor
         self.assertTrue(any("Yüksek önemli bir bulgu elendi" in str(a) for a in fake.logged("warning")))
-        tables = " ".join(str(a) for a in fake.logged("dataframe"))
+        tables = " ".join(str(a) for a in fake.logged("markdown"))  # tables are HTML now
         self.assertIn("Doğrulanmadı (öneri)", tables)                  # AST'nin kaçırdığı sorun etiketli
         self.assertTrue(any("kodda değişiklik önermedi" in str(a) for a in fake.logged("info")))
         self.assertEqual(fake.logged("error"), [])
