@@ -4,11 +4,13 @@ from __future__ import annotations
 from collections import defaultdict
 from html import escape
 
+from .codefont import STACK, font_face
+
 COLORS = {"critical": "#ef4444", "high": "#fb7185", "medium": "#fbbf24", "low": "#60a5fa", "info": "#94a3b8"}
 RANK = {"critical": 4, "high": 3, "medium": 2, "low": 1, "info": 0}
 
 _STYLE = """
-*{box-sizing:border-box}body{margin:0;background:#0b1220;color:#dbeafe;font:13px/1.65 ui-monospace,SFMono-Regular,Consolas,monospace}
+*{box-sizing:border-box}body{margin:0;background:#0b1220;color:#dbeafe;font:13px/1.65 CODE_FONT}
 .toolbar{position:sticky;top:0;padding:10px 16px;background:#111d31;color:#94a3b8;font:12px system-ui;border-bottom:1px solid #243149}
 .code{overflow-x:auto;padding:12px 0}.line{display:flex;min-height:23px;white-space:pre}
 .num{color:#64748b;text-align:right;min-width:56px;padding-right:16px;user-select:none;border-right:1px solid #243149;margin-right:16px}
@@ -20,7 +22,7 @@ white-space:normal;max-width:900px}
 .note.onay{background:rgba(52,211,153,.10);border-color:#34d399}.note.eledi{background:rgba(148,163,184,.12);border-color:#64748b;color:#94a3b8}
 .note.baglam{background:rgba(251,191,36,.10);border-color:#fbbf24}.note.aciklama{background:rgba(96,165,250,.10);border-color:#60a5fa}
 .note.ek{background:rgba(167,139,250,.10);border-color:#a78bfa}
-"""
+""".replace("CODE_FONT", STACK)
 
 
 def _background(index: int, focus_line: int | None, severity: str | None) -> str:
@@ -76,6 +78,6 @@ def render_code(code: str, issues=(), focus_line: int | None = None, max_lines: 
     total = sum(len(v) for v in by_line.values())
     note_count = sum(len(v) for v in notes_by_line.values())
     extra = f" · {note_count} LLM notu" if note_count else ""
-    return (f'<!doctype html><html><head><meta charset="utf-8"><style>{_STYLE}</style></head><body>'
+    return (f'<!doctype html><html><head><meta charset="utf-8"><style>{font_face()}{_STYLE}</style></head><body>'
             f'<div class="toolbar">PYTHON · YALNIZCA OKUMA · {len(lines)} satır · {total} bulgu{extra}</div>'
             f'<div class="code">{"".join(rows)}</div>{notice}</body></html>')

@@ -18,6 +18,9 @@
   --amber-soft: #FDF4E3;
   --green: #0F9D58;
   --green-soft: #E7F6EE;
+  /* Kod yazı tipi: Streamlit'in kendi "Source Code Pro"su; sonra Ubuntu/Windows/macOS'ta bulunan
+     eş aralıklı yazı tipleri. Genel "monospace" en sonda, çünkü bazı tarayıcılarda tırnaklı yazıya düşüyor. */
+  --code-font: "Source Code Pro", "DejaVu Sans Mono", "Liberation Mono", "Ubuntu Mono", Menlo, Consolas, monospace;
   --shadow: 0 1px 4px rgba(11, 53, 88, .06), 0 8px 24px rgba(11, 53, 88, .07);
 }
 
@@ -150,7 +153,7 @@ button[kind="primary"] p, button[data-testid="stBaseButton-primary"] p {
   background: #FFFFFF !important; color: var(--navy) !important; caret-color: var(--navy) !important;
   border-color: var(--border) !important; border-radius: 10px !important;
 }
-[data-testid="stTextArea"] textarea { font-family: ui-monospace, SFMono-Regular, Consolas, monospace !important; font-size: 13px !important; }
+[data-testid="stTextArea"] textarea { font-family: var(--code-font) !important; font-size: 13px !important; }
 [data-testid="stTextInput"] button { background: transparent !important; color: var(--text) !important; border: none !important; }
 [data-baseweb="select"] > div {
   background: #FFFFFF !important; color: var(--navy) !important; border: 1px solid var(--border) !important; border-radius: 10px !important;
@@ -196,7 +199,7 @@ li[role="option"], li[role="option"] * { color: var(--navy) !important; }
 .qs-empty-box p { margin: 0; color: var(--text) !important; font-size: .95rem; }
 .qs-file-bar { display: flex; align-items: center; justify-content: space-between; padding: 9px 14px; border-radius: 10px;
   background: var(--rail); border: 1px solid var(--border); color: var(--navy) !important;
-  font: 600 13px ui-monospace, monospace; margin-bottom: 10px; }
+  font: 600 13px var(--code-font); margin-bottom: 10px; }
 .qs-bottom-spacer { height: 110px; width: 100%; }
 .qs-table-wrap { overflow: auto; border-radius: 14px; border: 1px solid var(--border); background: #FFFFFF; margin-bottom: 10px; }
 .qs-glass-table { width: 100%; border-collapse: collapse; font-size: 13px; color: var(--navy); }
@@ -256,11 +259,11 @@ li[role="option"], li[role="option"] * { color: var(--navy) !important; }
 .lp-window { position: relative; background: #FFFFFF; border-radius: 16px; box-shadow: var(--shadow); border: 1px solid var(--border); padding: 0 16px 16px; }
 .lp-window-bar { display: flex; align-items: center; gap: 6px; padding: 11px 0; margin-bottom: 12px; border-bottom: 1px solid var(--border); }
 .lp-window-bar i { width: 10px; height: 10px; border-radius: 50%; background: var(--border); display: inline-block; }
-.lp-window-bar span { margin-left: 10px; font: 600 12px ui-monospace, monospace; color: var(--text); }
+.lp-window-bar span { margin-left: 10px; font: 600 12px var(--code-font); color: var(--text); }
 .lp-find-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
 .lp-find-title { font-weight: 800; color: var(--navy); font-size: 15px; margin-bottom: 10px; }
 .lp-snippet { background: var(--rail); border: 1px solid var(--border); border-radius: 10px; padding: 8px 0;
-  font: 12.5px/1.65 ui-monospace, SFMono-Regular, Consolas, monospace; overflow-x: auto; color: #1F3A56; }
+  font: 12.5px/1.65 var(--code-font); overflow-x: auto; color: #1F3A56; }
 .lp-snippet .ln { display: flex; white-space: pre; padding-right: 12px; }
 .lp-snippet .ln .n { min-width: 34px; text-align: right; padding-right: 12px; color: #9AAABD; }
 .lp-snippet .ln.hit { background: var(--red-soft); box-shadow: inset 3px 0 0 var(--red); }
@@ -441,7 +444,7 @@ button [data-testid="stIconMaterial"] { font-size: 21px !important; }
 .lp-layer-visual .lp-window { padding-bottom: 18px; }
 .lp-v-note { margin-top: 12px; font-size: 12.5px; color: var(--text); text-align: center; }
 .lp-tree { background: var(--rail); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; margin: 0 0 12px;
-  font: 13px/1.7 ui-monospace, SFMono-Regular, Consolas, monospace; color: #1F3A56; white-space: pre; overflow-x: auto; }
+  font: 13px/1.7 var(--code-font); color: #1F3A56; white-space: pre; overflow-x: auto; }
 .lp-v-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 0; border-top: 1px solid #EDF2F8; }
 .lp-v-row > span:last-child { font-size: 13.5px; color: var(--navy); font-weight: 600; }
 .lp-v-score { display: flex; align-items: baseline; gap: 8px; margin-top: 10px; padding: 12px 14px; border-radius: 12px; background: var(--blue-soft); }
@@ -454,7 +457,7 @@ button [data-testid="stIconMaterial"] { font-size: 21px !important; }
 b.ok { background: var(--green-soft); color: var(--green); }
 b.warn { background: var(--amber-soft); color: var(--amber); }
 .lp-layer-visual .lp-h5 { margin-top: 14px; margin-bottom: 8px; }
-.lp-diff { border: 1px solid var(--border); border-radius: 10px; overflow: hidden; font: 12.5px/1.7 ui-monospace, SFMono-Regular, Consolas, monospace; }
+.lp-diff { border: 1px solid var(--border); border-radius: 10px; overflow: hidden; font: 12.5px/1.7 var(--code-font); }
 .lp-diff div { padding: 2px 12px; white-space: pre; overflow-x: auto; }
 .lp-diff .del { background: var(--red-soft); color: #A0242A; }
 .lp-diff .add { background: var(--green-soft); color: #0B7A45; }
@@ -544,3 +547,8 @@ b.warn { background: var(--amber-soft); color: var(--amber); }
 .st-key-lp_rules_catalog button p, .st-key-lp_rules_catalog [data-testid="stIconMaterial"] { color: var(--blue) !important; }
 .st-key-lp_rules_catalog button > div { flex-direction: row-reverse; }
 @media (max-width: 1100px) { .lp-rules { grid-template-columns: 1fr; } }
+
+/* ================================================================ Tek kod yazı tipi
+   Sitede kod gösteren her yer (kod alanı, st.code, satır içi kod, ana sayfa görselleri) aynı yazı tipini kullanır. */
+code, pre, kbd, samp, [data-testid="stCode"] code, [data-testid="stCode"] pre, [data-testid="stCode"] span,
+[data-testid="stMarkdownContainer"] code, [data-testid="stTextArea"] textarea { font-family: var(--code-font) !important; }
