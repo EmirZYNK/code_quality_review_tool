@@ -5,6 +5,8 @@ import json
 from collections.abc import Sequence
 from html import escape
 
+from .codefont import STACK
+
 from . import __version__
 from .models import AnalysisResult
 from .rules import RULES
@@ -113,7 +115,7 @@ def to_html(before: tuple[str, AnalysisResult], after: tuple[str, AnalysisResult
     if after:
         body += _section("Sonra", *after)
     style = ("body{font:15px system-ui;max-width:1100px;margin:40px auto;padding:0 20px;background:#0d1117;color:#e6edf3}"
-             "pre{overflow:auto;background:#161b22;padding:20px;border-radius:8px}"
+             f"pre{{overflow:auto;background:#161b22;padding:20px;border-radius:8px;font:13px/1.6 {STACK}}}"
              "table{border-collapse:collapse;width:100%;font-size:13px}"
              "th,td{border:1px solid #30363d;padding:9px;text-align:left}section{margin-bottom:36px}h1{color:#5eead4}")
     return ("<!doctype html><html lang=\"tr\"><head><meta charset=\"utf-8\">"

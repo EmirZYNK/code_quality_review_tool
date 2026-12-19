@@ -10,8 +10,10 @@ from collections import defaultdict
 from difflib import SequenceMatcher
 from html import escape
 
+from .codefont import STACK, font_face
+
 _STYLE = """
-*{box-sizing:border-box}body{margin:0;background:#0b1220;color:#dbeafe;font:13px/1.65 ui-monospace,SFMono-Regular,Consolas,monospace}
+*{box-sizing:border-box}body{margin:0;background:#0b1220;color:#dbeafe;font:13px/1.65 CODE_FONT}
 .toolbar{position:sticky;top:0;z-index:2;display:flex;gap:18px;align-items:center;padding:10px 16px;background:#111d31;
 color:#94a3b8;font:12px system-ui;border-bottom:1px solid #243149}
 .toolbar label{cursor:pointer;color:#dbeafe}.toolbar .ok{color:#4ade80}.toolbar .bad{color:#fb7185}
@@ -29,7 +31,7 @@ td.r.num,td.l.num{border-left:1px solid #243149}
 .chip.new{background:rgba(251,113,133,.20);color:#fb7185}
 .chip.kept{background:rgba(148,163,184,.16);color:#94a3b8}
 body.only tr.same{display:none}
-"""
+""".replace("CODE_FONT", STACK)
 
 _SCRIPT = """
 document.getElementById('only').addEventListener('change',function(e){
@@ -119,5 +121,5 @@ def render_side_by_side(before: str, after: str, before_issues=(), after_issues=
     toolbar = (f'<div class="toolbar"><span>ÖNCE → SONRA</span>'
                f'<span class="ok">{len(resolved)} çözüldü</span><span class="bad">{len(introduced)} yeni</span>'
                f'<label><input type="checkbox" id="only"> yalnızca değişen satırlar</label></div>')
-    return (f'<!doctype html><html><head><meta charset="utf-8"><style>{_STYLE}</style></head><body>'
+    return (f'<!doctype html><html><head><meta charset="utf-8"><style>{font_face()}{_STYLE}</style></head><body>'
             f'{toolbar}<table>{"".join(rows)}</table>{notice}<script>{_SCRIPT}</script></body></html>')
