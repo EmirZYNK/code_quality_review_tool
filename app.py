@@ -1755,6 +1755,37 @@ def _landing_data() -> tuple[dict, list[tuple[str, str]]]:
     return landing.hero_finding(), landing.metrics()
 
 
+def _toggle_issue_class(index: int) -> None:
+    ss = st.session_state
+    ss["lp_open_class"] = None if ss.get("lp_open_class") == index else index
+
+
+def _issue_class_card(index: int, is_open: bool) -> None:
+    with st.container(key=f"lp_class_box_{index}"):
+        st.markdown(landing.class_card(index, is_open), unsafe_allow_html=True)
+        label = "Kuralları gizle" if is_open else f"{len(landing.class_rules(index))} kuralı gör"
+        st.button(label, key=f"lp_open_{index}", icon=":material/expand_less:" if is_open else ":material/expand_more:",
+                  on_click=functools.partial(_toggle_issue_class, index), use_container_width=True)
+
+
+def _issue_class_grid() -> None:
+    """The six issue classes as clickable cards; the open card's rules appear right under its row."""
+    open_index = st.session_state.get("lp_open_class")
+    count = len(landing.ISSUE_CLASSES)
+    with st.container(key="lp_classes"):
+        st.markdown(landing.classes_head(), unsafe_allow_html=True)
+        for start in range(0, count, 3):
+            row = list(range(start, min(start + 3, count)))
+            for col, index in zip(st.columns(3, gap="small"), row):
+                with col:
+                    _issue_class_card(index, index == open_index)
+            if open_index in row:
+                with st.container(key="lp_rules_panel"):
+                    st.markdown(landing.class_panel(open_index), unsafe_allow_html=True)
+                    st.button("Tüm kural kataloğu (Statik katman)", key="lp_rules_catalog", icon=":material/arrow_forward:",
+                              on_click=functools.partial(_go, "guide_static"))
+
+
 def _home_page() -> None:
     finding, numbers = _landing_data()
     text_col, visual_col = st.columns([1, 1.05], gap="large", vertical_alignment="center")
@@ -1777,7 +1808,7 @@ def _home_page() -> None:
             text_col.button(landing.LAYERS[i][4], key=f"lp_layer_go_{i}", icon=":material/arrow_forward:",
                             on_click=functools.partial(_go, landing.LAYERS[i][5]))
             picture_col.markdown(picture, unsafe_allow_html=True)
-    st.markdown(landing.issue_classes(), unsafe_allow_html=True)
+    _issue_class_grid()
     with st.container(key="lp_cta"):
         st.markdown(landing.closing(), unsafe_allow_html=True)
         _, mid, _ = st.columns([1.3, 1, 1.3])
