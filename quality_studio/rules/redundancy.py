@@ -214,6 +214,13 @@ def _dead_code_and_pass(ctx: Context) -> None:
             for stmt in block:
                 if isinstance(stmt, ast.Pass):
                     ctx.report("RED006", stmt)
+                elif _is_ellipsis(stmt):
+                    ctx.report("RED006", stmt, "Gereksiz '...' (blokta başka ifadeler var)")
+
+
+def _is_ellipsis(stmt: ast.stmt) -> bool:
+    """A bare ``...`` statement: a placeholder exactly like ``pass``."""
+    return isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Constant) and stmt.value.value is Ellipsis
 
 
 def run(ctx: Context) -> None:

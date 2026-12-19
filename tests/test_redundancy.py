@@ -62,5 +62,22 @@ class UnreachableCodeTests(unittest.TestCase):
                 self.assertEqual(red_findings(code), [])
 
 
+
+class RedundantPlaceholderTests(unittest.TestCase):
+    def test_ellipsis_next_to_other_statements_is_redundant(self):
+        code = "def _f():\n    print(1)\n    ...\n"
+        self.assertEqual(red_findings(code), [("RED006", 3)])
+
+    def test_ellipsis_after_docstring_is_redundant_like_pass(self):
+        code = "class _Base:\n    def run(self):\n        \"\"\"Subclasses implement this.\"\"\"\n        ...\n"
+        self.assertEqual(red_findings(code), [("RED006", 4)])
+
+    def test_lone_placeholders_and_ellipsis_values_are_fine(self):
+        for code in ("def _f():\n    ...\n", "def _f():\n    pass\n",
+                     "def _f(x):\n    print(x)\n    return ...\n", "_DEFAULT = ...\nprint(_DEFAULT)\n"):
+            with self.subTest(code=code):
+                self.assertEqual(red_findings(code), [])
+
+
 if __name__ == "__main__":
     unittest.main()
