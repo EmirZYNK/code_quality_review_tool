@@ -62,6 +62,9 @@ class FakeStreamlit(types.ModuleType):
     def expander(self, *args, **kwargs):
         return _Stub()
 
+    def container(self, *args, **kwargs):
+        return _Stub(self)
+
     def spinner(self, *args, **kwargs):
         return _Stub()
 

@@ -1,6 +1,7 @@
 [theme]
+# Calendly-inspired light theme; keep in sync with assets/style.css
 base = "light"
-primaryColor = "#4f46e5"
-backgroundColor = "#eef2ff"
-secondaryBackgroundColor = "#ffffff"
-textColor = "#0f172a"
+primaryColor = "#006BFF"
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F8F9FB"
+textColor = "#0B3558"
