@@ -185,18 +185,51 @@ def _category_tr(value: str) -> str:
     return CATEGORY_TR.get(value, value)
 
 
-def _render_glass_table(rows: list[dict], max_height: int = 340) -> None:
+# Columns whose values are shown as coloured badges, and the badge colour of each value.
+_TONE_COLUMNS = {"Önem", "Sonuç", "Durum"}
+_CELL_TONES = {"Geçti": "ok", "Kaldı": "bad", "daha hızlı": "ok", "YAVAŞ": "bad", "benzer": "low",
+               "kritik": "bad", "critical": "bad", "yüksek": "bad", "high": "bad", "orta": "warn", "medium": "warn",
+               "düşük": "low", "low": "low", "bilgi": "low", "info": "low"}
+_CELL_ICONS = {"Geçti": "✓ ", "Kaldı": "✕ "}
+
+
+def _cell_text(value) -> str:
+    if value is None:
+        return "–"
+    if isinstance(value, float):
+        return f"{value:.4f}".rstrip("0").rstrip(".") or "0"
+    if isinstance(value, (list, tuple, set)):
+        return ", ".join(str(v) for v in value)
+    return str(value)
+
+
+def _cell_html(column: str, value) -> str:
+    text = _cell_text(value)
+    numeric = isinstance(value, (int, float)) and not isinstance(value, bool)
+    tone = _CELL_TONES.get(text) if column in _TONE_COLUMNS else None
+    if tone:
+        return f'<td><span class="qs-pill {tone}">{_CELL_ICONS.get(text, "")}{escape(text)}</span></td>'
+    return f'<td class="num">{escape(text)}</td>' if numeric else f"<td>{escape(text)}</td>"
+
+
+def _render_glass_table(rows, max_height: int = 420, big: bool = False) -> None:
+    """Every table of the app, drawn as HTML so it follows the page's theme.
+
+    st.dataframe draws on a canvas, which stays white when the browser darkens the page;
+    an HTML table is styled and darkened like the rest of the site. Accepts a list of dicts
+    or a DataFrame (a named index becomes the first column).
+    """
+    if isinstance(rows, pd.DataFrame):
+        rows = rows.reset_index().to_dict("records") if rows.index.name else rows.to_dict("records")
     if not rows:
         return
     cols = list(rows[0].keys())
     head = "".join(f"<th>{escape(str(c))}</th>" for c in cols)
-    body = "".join(
-        "<tr>" + "".join(f"<td>{escape(str(row.get(c, '')))}</td>" for c in cols) + "</tr>"
-        for row in rows
-    )
+    body = "".join("<tr>" + "".join(_cell_html(c, row.get(c, "")) for c in cols) + "</tr>" for row in rows)
+    size = " big" if big else ""
     st.markdown(
-        f'<div class="qs-table-wrap" style="max-height:{max_height}px">'
-        f'<table class="qs-glass-table"><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>'
+        f'<div class="qs-table-wrap{size}" style="max-height:{max_height}px">'
+        f'<table class="qs-glass-table{size}"><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>'
         '</div>',
         unsafe_allow_html=True,
     )
@@ -246,7 +279,7 @@ def _impact_tables(effect: dict) -> None:
     for key, title in (("resolved_rules", "Çözülen bulgular"), ("introduced_rules", "Yeni bulgular")):
         if effect[key]:
             st.markdown(f"**{title}**")
-            st.dataframe(effect[key], hide_index=True, use_container_width=True)
+            _render_glass_table(effect[key])
 
 
 def _impact_downloads(before: str, after: str, effect: dict) -> None:
@@ -346,7 +379,7 @@ def _static_tree(code: str, findings: list[dict]) -> None:
 def _static_findings(code: str, findings: list[dict]) -> None:
     st.markdown("#### 2) Düğüm eşleşmeleri")
     if findings:
-        st.dataframe(finding_nodes(code, findings), hide_index=True, use_container_width=True)
+        _render_glass_table(finding_nodes(code, findings))
         st.markdown("#### 3) Kategori dağılımı")
         st.bar_chart(pd.Series(category_counts(findings), name="Bulgu"))
     else:
@@ -358,7 +391,7 @@ def _static_catalog(findings: list[dict]) -> None:
     rows = rule_table(findings)
     only_hits = st.checkbox("Yalnızca tetiklenen kurallar", value=False, key="catalog_hits")
     shown = [r for r in rows if r["Bu kodda"] > 0] if only_hits else rows
-    st.dataframe(shown, hide_index=True, use_container_width=True)
+    _render_glass_table(shown)
 
 
 def _static_tab() -> None:
@@ -452,7 +485,7 @@ def _static_vs_dynamic(before: str, after: str, result: dict) -> None:
     speed = f"{summary['speedup']:.2f}×" if summary["speedup"] else "ölçülemedi"
     rows.append({"Katman": "Dinamik (çalıştırma)",
                  "Sonuç": f"Çıktılar eşleşti · hız oranı {speed} ({summary['time_verdict']})"})
-    st.table(pd.DataFrame(rows).set_index("Katman"))
+    _render_glass_table(rows)
 
 
 def _benchmark_result(result: dict, before: str = "", after: str = "") -> None:
@@ -1175,8 +1208,8 @@ def _label_summary(result: dict) -> None:
              "pooled_findings_per_100_lines": "100 satırda bulgu", "mean_defect_density": "Ort. kusur yoğunluğu",
              "mean_ai_indicator_density": "Ort. YZ göstergesi yoğunluğu"}
     st.markdown("**Etiket özeti**")
-    st.dataframe([{"Etiket": k, **{names.get(n, n): v for n, v in s.items() if n != "category_counts"}}
-                  for k, s in result["labels"].items()], hide_index=True, use_container_width=True)
+    _render_glass_table([{"Etiket": k, **{names.get(n, n): v for n, v in s.items() if n != "category_counts"}}
+                         for k, s in result["labels"].items()])
 
 
 def _load_pair_example() -> None:
@@ -1196,8 +1229,8 @@ def _render_authorship_signals(title: str, info: dict) -> None:
             st.markdown(f":green[• İnsan sinyali:] {sig}")
     if info["aip_findings"]:
         with st.expander(f"Tetiklenen AIP kuralları ({len(info['aip_findings'])})"):
-            st.dataframe([{"Satır": f["line"], "Kural": f["rule"], "Açıklama": f["message"]}
-                          for f in info["aip_findings"]], hide_index=True, use_container_width=True)
+            _render_glass_table([{"Satır": f["line"], "Kural": f["rule"], "Açıklama": f["message"]}
+                                 for f in info["aip_findings"]])
 
 
 def _pair_compare_result(cmp: dict) -> None:
@@ -1214,7 +1247,7 @@ def _pair_compare_result(cmp: dict) -> None:
          "Kod B": cmp["second"]["features"]["avg_identifier_length"]},
     ]).set_index("Ölçüt")
     st.bar_chart(chart_df)
-    st.dataframe(cmp["feature_rows"], hide_index=True, use_container_width=True)
+    _render_glass_table(cmp["feature_rows"])
     sig_left, sig_right = st.columns(2)
     with sig_left:
         _render_authorship_signals("Kod A Sinyalleri", cmp["first"])
@@ -1250,7 +1283,7 @@ def _show_csv_results(samples) -> None:
     _label_summary(result)
     for pair in result["comparisons"]:
         st.markdown(f"**{pair['a']} ve {pair['b']}** (n = {pair['n_a']} / {pair['n_b']})")
-        st.dataframe(_comparison_rows(pair), hide_index=True, use_container_width=True)
+        _render_glass_table(_comparison_rows(pair))
         st.caption(f"Fisher exact p: {pair['syntax_error_fisher_p']}")
     det_eval = evaluate_authorship_dataset(samples)
     bm = det_eval["binary_metrics"]
@@ -1300,10 +1333,9 @@ def _evaluation_tab() -> None:
     cols[1].metric("Precision", micro["precision"])
     cols[2].metric("Recall", micro["recall"])
     cols[3].metric("F1", micro["f1"])
-    st.dataframe([{"kural": rule, **row} for rule, row in report["rules"].items()],
-                 hide_index=True, use_container_width=True)
+    _render_glass_table([{"kural": rule, **row} for rule, row in report["rules"].items()])
     if report["mismatches"]:
-        st.dataframe(report["mismatches"], hide_index=True, use_container_width=True)
+        _render_glass_table(report["mismatches"])
 
 
 # --------------------------------------------------------------------------- Hibrit İnceleme (Tek Dosya)
@@ -1400,10 +1432,9 @@ def _hybrid_extra_issues(review: dict) -> None:
     if not extras:
         return
     st.markdown("##### AST'nin kaçırdığı anlamsal sorunlar (LLM)")
-    st.dataframe([{"Satır": r["line"], "Kategori": _category_tr(r["category"]), "Başlık": r["title"],
-                   "Neden": r["why"], "Öneri": r["fix"], "Durum": STATUS_TR[r["status"]],
-                   "Örtüşen kural": ", ".join(r["ast_rules"])} for r in extras],
-                 hide_index=True, use_container_width=True)
+    _render_glass_table([{"Satır": r["line"], "Kategori": _category_tr(r["category"]), "Başlık": r["title"],
+                          "Neden": r["why"], "Öneri": r["fix"], "Durum": STATUS_TR[r["status"]],
+                          "Örtüşen kural": ", ".join(r["ast_rules"])} for r in extras])
 
 
 def _hybrid_analysis():
@@ -1430,9 +1461,8 @@ def _ast_section(snapshot: str, result) -> None:
         st.caption(f"YZ Benzerlik İndeksi: **%{authorship['ai_score']}** — {authorship['verdict_tr']}")
     _code_viewer(snapshot, result.issues, key_prefix="hy")
     if result.findings:
-        st.dataframe([{"Satır": f["line"], "Kural": f["rule"], "Kategori": _category_tr(f["category"]),
-                       "Önem": _severity_tr(f["severity"]), "Bulgu": f["message"]} for f in result.issues],
-                     hide_index=True, use_container_width=True)
+        _render_glass_table([{"Satır": f["line"], "Kural": f["rule"], "Kategori": _category_tr(f["category"]),
+                              "Önem": _severity_tr(f["severity"]), "Bulgu": f["message"]} for f in result.issues])
 
 
 def _hybrid_run(code: str, findings: list[dict], settings: llm.Settings, live: bool) -> bool:
@@ -1480,8 +1510,23 @@ def _hybrid_llm_step(snapshot: str, findings: list[dict], settings: llm.Settings
 
 
 def _check_table(check: dict) -> None:
-    st.table(pd.DataFrame([{"Kontrol": c["kontrol"], "Sonuç": "Geçti" if c["gecti"] else "Kaldı", "Ayrıntı": c["ayrinti"]}
-                           for c in check["checks"]]).set_index("Kontrol"))
+    _render_glass_table([{"Kontrol": c["kontrol"], "Sonuç": "Geçti" if c["gecti"] else "Kaldı", "Ayrıntı": c["ayrinti"]}
+                         for c in check["checks"]], big=True)
+
+
+def _after_panel(after: str) -> None:
+    """The "Sonra" side: highlighted like the "Önce" code; the editable text sits in a second tab."""
+    if not after.strip():
+        st.caption("Sonra · henüz yok")
+        st.text_area("Sonra sürümü", key="hy_after", height=260, label_visibility="collapsed",
+                     placeholder="Düzeltilmiş kodu buraya yapıştırın ya da yukarıdan LLM ile inceleyin.")
+        return
+    st.caption(f"Sonra · {len(analyze(after).findings)} bulgu")
+    view, edit = st.tabs(["Kod", "Düzenle"])
+    with view:
+        st.code(after, language="python")
+    with edit:
+        st.text_area("Sonra sürümü", key="hy_after", height=300, label_visibility="collapsed")
 
 
 def _hybrid_compare(snapshot: str, after: str, check: dict | None, review) -> None:
@@ -1491,7 +1536,8 @@ def _hybrid_compare(snapshot: str, after: str, check: dict | None, review) -> No
     left, right = st.columns(2)
     left.caption(f"Önce · {len(analyze(snapshot).findings)} bulgu")
     left.code(snapshot, language="python")
-    right.text_area("Sonra sürümü", key="hy_after", height=260)
+    with right:
+        _after_panel(st.session_state.get("hy_after", ""))
     if check is None:
         return
     (st.success if check["verified"] else st.error)(
@@ -1547,17 +1593,17 @@ def _case_rows(result: dict) -> list[dict]:
 def _hybrid_bench_result(stored: dict) -> None:
     result = stored["result"]
     if result.get("cases"):
-        st.dataframe(_case_rows(result), hide_index=True, use_container_width=True)
+        _render_glass_table(_case_rows(result))
     if not result.get("ok"):
         st.error(result.get("error", "Ölçüm başarısız"))
         return
     speeds = hybrid.function_speeds(result)
     if speeds:
-        st.dataframe([{"Fonksiyon": f["function"], "Girdi": f["case"], "Önce (ms)": round(f["before_ms"], 4),
-                       "Sonra (ms)": round(f["after_ms"], 4),
-                       "Hız oranı": f"{f['speedup']:.2f}×" if f["speedup"] else "–",
-                       "Sonuç": "daha hızlı" if f["faster"] else ("YAVAŞ" if f["slower"] else "benzer")}
-                      for f in speeds], hide_index=True, use_container_width=True)
+        _render_glass_table([{"Fonksiyon": f["function"], "Girdi": f["case"], "Önce (ms)": round(f["before_ms"], 4),
+                              "Sonra (ms)": round(f["after_ms"], 4),
+                              "Hız oranı": f"{f['speedup']:.2f}×" if f["speedup"] else "–",
+                              "Sonuç": "daha hızlı" if f["faster"] else ("YAVAŞ" if f["slower"] else "benzer")}
+                             for f in speeds])
 
 
 def _hybrid_mode_and_consent() -> tuple[str, bool]:
@@ -1631,7 +1677,7 @@ def _hybrid_verdict(code: str, after: str, cards: list[dict], check: dict | None
         rows.append({"Katman": "LLM doğrulama", "Durum": BADGE_MARK["ok"],
                      "Sonuç": f"{summary['onayla']} onaylandı · {summary['baglama_bagli']} bağlama bağlı · "
                               f"{summary['yanlis_pozitif']} elendi"})
-    st.table(pd.DataFrame(rows).set_index("Katman"))
+    _render_glass_table(rows)
     stored = st.session_state.get("hy_review") or {}
     meta = {"source": stored.get("source"), "model": stored.get("model")}
     extras = (review or {}).get("data", {}).get("ek_sorunlar")
@@ -1686,9 +1732,9 @@ def _hybrid_refine_history() -> None:
     if not history:
         return
     with st.expander("Düzelttirme geçmişi", expanded=True):
-        st.table(pd.DataFrame([{"Tur": h["tur"], "Karar": h["baslik"],
-                                "Nedenler": " | ".join(h["nedenler"]) or "—",
-                                "Hata": h.get("hata", "")} for h in history]).set_index("Tur"))
+        _render_glass_table([{"Tur": h["tur"], "Karar": h["baslik"],
+                              "Nedenler": " | ".join(h["nedenler"]) or "—",
+                              "Hata": h.get("hata", "")} for h in history])
 
 
 def _hybrid_tab() -> None:
@@ -1729,11 +1775,11 @@ def _hybrid_tab() -> None:
 
 def _guide_text() -> None:
     st.subheader("Katmanlar ve Sunum Rehberi")
-    st.table(pd.DataFrame([
-        {"Katman": "Statik (AST)", "Rolü": "Bulur ve doğrular", "Kanıt gücü": "Kural tabanlı"},
-        {"Katman": "LLM", "Rolü": "Doğrular/eler, açıklar, düzeltme önerir", "Kanıt gücü": "Doğrulanmaya tabi"},
-        {"Katman": "Dinamik (çalıştırma)", "Rolü": "Davranışı ve hızı ölçer", "Kanıt gücü": "Denenen girdiler için ölçüm"},
-    ]).set_index("Katman"))
+    _render_glass_table([
+      {"Katman": "Statik (AST)", "Rolü": "Bulur ve doğrular", "Kanıt gücü": "Kural tabanlı"},
+      {"Katman": "LLM", "Rolü": "Doğrular/eler, açıklar, düzeltme önerir", "Kanıt gücü": "Doğrulanmaya tabi"},
+      {"Katman": "Dinamik (çalıştırma)", "Rolü": "Davranışı ve hızı ölçer", "Kanıt gücü": "Denenen girdiler için ölçüm"},
+  ])
 
 
 # --------------------------------------------------------------------------- Ana sayfa (Calendly tarzı tanıtım)
