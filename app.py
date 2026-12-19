@@ -153,7 +153,7 @@ KEPT_STATE = (
     "hy_show_elim", "hy_mode", "hy_consent", "hy_repeats", "hy_allow_change", "hy_rounds",
     "proj_cases", "proj_llm_key", "proj_llm_model", "proj_max_turns", "proj_llm_live",
     "proj_consent", "proj_allow_change", "proj_bench_mode", "proj_bench_consent",
-    "right_api_open", "right_api_key_in", "right_api_model_in",
+    "right_api_key_in", "right_api_model_in",
     "cmp_left", "cmp_right", "cmp_preset", "dyn_before", "dyn_after",
     "bench_args", "bench_kwargs", "bench_repeats", "bench_mode", "bench_consent",
 )
@@ -659,8 +659,7 @@ def _render_tree_node(node: dict, index: dict, depth: int = 0, prefix: str = "")
 
 
 def _left_project_sidebar() -> None:
-    st.markdown(f'<div class="qs-left-rail qs-brand-side">{_LOGO_SVG}Aatron</div>'
-                '<div class="qs-rail-title">Explorer · Proje ZIP</div>', unsafe_allow_html=True)
+    st.markdown('<div class="qs-left-rail qs-rail-title">Proje dosyası (.zip)</div>', unsafe_allow_html=True)
     archive = st.file_uploader("Proje ZIP dosyası", type=["zip"], key="project_zip", label_visibility="collapsed")
     if archive is not None:
         sig = (archive.name, archive.size)
@@ -686,7 +685,7 @@ def _left_project_sidebar() -> None:
     _render_tree_node(_build_file_tree(list(index["files"])), index)
 
 
-# --------------------------------------------------------------------------- Sağ Bar (Sayfa Navigasyonu & LLM Anahtarı)
+# --------------------------------------------------------------------------- Üst menü, LLM anahtarı ve alt bilgi
 
 def _sync_api_inputs() -> None:
     key = st.session_state.get("right_api_key_in", "")
@@ -699,47 +698,59 @@ def _sync_api_inputs() -> None:
 
 def _on_api_key_change() -> None:
     _sync_api_inputs()
-    if st.session_state.get("right_api_key_in", "").strip():
-        st.session_state["right_api_open"] = False
 
 
-def _right_api_panel() -> None:
+def _llm_key_form() -> None:
+    """Key and model inputs of the "LLM anahtarı" menu. The key stays in this session's memory only."""
     ss = st.session_state
     ss.setdefault("proj_llm_model", "claude-haiku-5-5")
-    cur_key = ss.get("proj_llm_key") or ss.get("llm_key", "")
-    ss.setdefault("right_api_key_in", cur_key)
+    ss.setdefault("right_api_key_in", ss.get("proj_llm_key") or ss.get("llm_key", ""))
     ss.setdefault("right_api_model_in", ss.get("proj_llm_model", "claude-haiku-5-5"))
-    ss.setdefault("right_api_open", not bool(cur_key))
-    is_open = ss["right_api_open"]
-    has_key = bool(cur_key.strip())
-    status_tag = " (kayıtlı)" if has_key else " (girilmedi)"
-    st.markdown('<div class="qs-divider"></div>', unsafe_allow_html=True)
-    if st.button(f"LLM anahtarı{status_tag}", icon=":material/key:", key="right_api_toggle", use_container_width=True):
-        ss["right_api_open"] = not is_open
-        st.rerun()
-    if is_open:
-        st.text_input("Anthropic API Anahtarı", type="password", key="right_api_key_in",
-                      on_change=_on_api_key_change, placeholder="sk-ant-...")
-        st.text_input("Model", key="right_api_model_in", on_change=_sync_api_inputs)
-        if st.button("Kaydet", key="right_api_save", use_container_width=True):
-            _sync_api_inputs()
-            ss["right_api_open"] = False
-            st.rerun()
+    st.markdown('<div class="qs-pop-title">LLM anahtarı</div>'
+                '<div class="qs-pop-text">Anahtar yalnızca bu oturumda tutulur, dosyaya yazılmaz.</div>',
+                unsafe_allow_html=True)
+    st.text_input("Anthropic API anahtarı", type="password", key="right_api_key_in",
+                  on_change=_on_api_key_change, placeholder="sk-ant-...")
+    st.text_input("Model", key="right_api_model_in", on_change=_sync_api_inputs)
+    st.button("Kaydet", key="right_api_save", type="primary", on_click=_sync_api_inputs, use_container_width=True)
 
 
-def _nav_button(label: str, page_id: str, icon: str | None = None) -> None:
-    active = st.session_state.get("active_page", DEFAULT_PAGE) == page_id
-    if st.button(label, key=f"nav_{page_id}", icon=icon, type="primary" if active else "secondary",
-                 use_container_width=True):
-        st.session_state["active_page"] = page_id
-        st.rerun()
+# Top menu, as on the reference site: the four working pages are one click away and the
+# explanation pages sit in a drop-down. NAV_PAGES: (label, page id).
+# GUIDE_PAGES: (label, page id, icon, one-line description).
+NAV_PAGES = [("Tek dosya", "hybrid"), ("Proje (ZIP)", "proj_zip"), ("İnsan vs YZ", "proj_ai_cmp"),
+             ("Kural doğruluğu", "proj_eval")]
+GUIDE_PAGES = [
+    ("Statik katman", "guide_static", ":material/account_tree:", "Kod çalıştırılmadan AST ile taranır"),
+    ("LLM katmanı", "guide_llm", ":material/smart_toy:", "Bulgular doğrulanır ve açıklanır"),
+    ("Dinamik katman", "guide_dynamic", ":material/speed:", "Düzeltme çalıştırılarak ölçülür"),
+    ("Sunum rehberi", "guide_info", ":material/co_present:", "Katmanlar ve kanıt güçleri"),
+]
 
 
-def _nav_section(title: str) -> None:
-    st.markdown(f'<div class="qs-nav-title">{escape(title)}</div>', unsafe_allow_html=True)
+def _top_nav() -> None:
+    ss = st.session_state
+    ss.setdefault("active_page", DEFAULT_PAGE)
+    active = ss["active_page"]
+    with st.container(key="qs_topnav"):
+        cols = st.columns([1.3, 1.0, 1.1, 1.1, 1.3, 1.4, 0.4, 1.55, 1.6], gap="small", vertical_alignment="center")
+        cols[0].button("Aatron", key="nav_logo", on_click=functools.partial(_go, "ana_sayfa"))
+        for col, (label, page_id) in zip(cols[1:5], NAV_PAGES):
+            col.button(label, key=f"nav_{page_id}", type="primary" if active == page_id else "secondary",
+                       on_click=functools.partial(_go, page_id), use_container_width=True)
+        with cols[5].popover("Nasıl çalışır", use_container_width=True):
+            for label, page_id, icon, text in GUIDE_PAGES:
+                st.button(label, key=f"nav_{page_id}", icon=icon, use_container_width=True,
+                          type="primary" if active == page_id else "secondary",
+                          on_click=functools.partial(_go, page_id))
+                st.markdown(f'<div class="qs-pop-text">{escape(text)}</div>', unsafe_allow_html=True)
+        with cols[7].popover("LLM anahtarı", icon=":material/key:", use_container_width=True):
+            _llm_key_form()
+        cols[8].button("İncelemeye başla", key="nav_cta", type="primary", on_click=functools.partial(_go, "hybrid"),
+                       use_container_width=True)
 
 
-def _right_status_footer() -> None:
+def _status_chips() -> str:
     status = docker_status()
     dyn_cls = "ok" if status["daemon"] else "warn"
     dyn_txt = "Dinamik: Docker hazır" if status["daemon"] else ("Dinamik: Docker kapalı" if status["cli"] else "Dinamik: Yerel yedek")
@@ -747,33 +758,36 @@ def _right_status_footer() -> None:
     key = ss.get("proj_llm_key") or ss.get("llm_key", "") or llm.Settings(provider="Anthropic Claude").resolved_key()
     llm_cls = "ok" if key else "info"
     llm_txt = "LLM: Anthropic Claude" if key else "LLM: Anahtar yok"
-    st.markdown(
-        '<div class="qs-divider"></div><div class="qs-status-stack">'
-        '<span class="qs-chip ok">Statik: AST hazır</span>'
-        f'<span class="qs-chip {dyn_cls}">{escape(dyn_txt)}</span>'
-        f'<span class="qs-chip {llm_cls}">{escape(llm_txt)}</span>'
-        '</div>',
-        unsafe_allow_html=True,
-    )
+    return ('<div class="qs-status-stack"><span class="qs-chip ok">Statik: AST hazır</span>'
+            f'<span class="qs-chip {dyn_cls}">{escape(dyn_txt)}</span>'
+            f'<span class="qs-chip {llm_cls}">{escape(llm_txt)}</span></div>')
 
 
-def _right_nav_sidebar() -> None:
-    st.markdown('<div class="qs-right-rail qs-rail-title">Sayfalar</div>', unsafe_allow_html=True)
-    st.session_state.setdefault("active_page", DEFAULT_PAGE)
-    _nav_button("Ana sayfa", "ana_sayfa", ":material/home:")
-    _nav_section("İncele")
-    _nav_button("Tek dosya", "hybrid", ":material/description:")
-    _nav_button("Proje (ZIP)", "proj_zip", ":material/folder_zip:")
-    _nav_section("Ölç ve karşılaştır")
-    _nav_button("İnsan vs YZ", "proj_ai_cmp", ":material/compare_arrows:")
-    _nav_button("Kural doğruluğu", "proj_eval", ":material/fact_check:")
-    _nav_section("Nasıl çalışır")
-    _nav_button("Sunum rehberi", "guide_info", ":material/co_present:")
-    _nav_button("Statik katman", "guide_static", ":material/account_tree:")
-    _nav_button("Dinamik katman", "guide_dynamic", ":material/speed:")
-    _nav_button("LLM katmanı", "guide_llm", ":material/smart_toy:")
-    _right_api_panel()
-    _right_status_footer()
+def _footer() -> None:
+    groups = [("İncele", NAV_PAGES[:2]), ("Ölç ve karşılaştır", NAV_PAGES[2:]),
+              ("Nasıl çalışır", [(label, page_id) for label, page_id, _, _ in GUIDE_PAGES])]
+    with st.container(key="qs_footer"):
+        cols = st.columns([1.7, 1, 1, 1], gap="large")
+        cols[0].markdown(f'<div class="qs-foot-brand">{_LOGO_SVG}Aatron</div>'
+                         '<div class="qs-foot-text">YZ destekli kod kalite incelemesi: statik analiz, LLM doğrulaması '
+                         've çalıştırarak ölçüm.</div>' + _status_chips(), unsafe_allow_html=True)
+        for col, (title, items) in zip(cols[1:], groups):
+            col.markdown(f'<div class="qs-foot-title">{escape(title)}</div>', unsafe_allow_html=True)
+            for label, page_id in items:
+                col.button(label, key=f"ft_{page_id}", on_click=functools.partial(_go, page_id))
+        st.markdown('<div class="qs-foot-bottom">Engineering Design II · Proje 06 · AI-Assisted Code Quality Review</div>',
+                    unsafe_allow_html=True)
+
+
+def _scroll_to_top() -> None:
+    """Streamlit keeps the scroll position between pages; a newly opened page should start at its top."""
+    page = st.session_state.get("active_page", DEFAULT_PAGE)
+    if st.session_state.get("_shown_page") == page:
+        return
+    st.session_state["_shown_page"] = page
+    # The page id makes the snippet differ per page, so Streamlit reloads the frame and the script runs again.
+    components.html(f"<script>/* {escape(page)} */ const m = window.parent.document.querySelector('[data-testid=\"stMain\"]');"
+                    "if (m) { m.scrollTo({top: 0}); }</script>", height=0)
 
 
 # --------------------------------------------------------------------------- Proje Hibrit İnceleme (Çok Dosyalı)
@@ -860,8 +874,7 @@ def _project_agent_section(files: list[dict]) -> dict | None:
     settings = llm.Settings(provider="Anthropic Claude", model=model, api_key=key)
     if _centered_green_button("Çapraz Sorgulama", key="proj_agent_run"):
         if not settings.resolved_key():
-            ss["right_api_open"] = True
-            st.warning("Sağ panelden API anahtarınızı girin.")
+            st.warning("Üst menüdeki LLM anahtarı düğmesinden API anahtarınızı girin.")
         else:
             try:
                 with st.spinner("Çapraz sorgulama çalışıyor..."):
@@ -1111,6 +1124,14 @@ def _render_open_file_view(path: str, index: dict) -> None:
 
 
 def _project_tab() -> None:
+    side, main = st.columns([1.25, 3.6], gap="large")
+    with side:
+        _left_project_sidebar()
+    with main:
+        _project_body()
+
+
+def _project_body() -> None:
     files = st.session_state.get("proj_files")
     index = st.session_state.get("proj_index")
     if not files or not index:
@@ -1725,6 +1746,11 @@ def _go(page_id: str) -> None:
 
 
 @functools.lru_cache(maxsize=1)
+def _layer_visuals() -> list[str]:
+    return landing.layer_visuals()
+
+
+@functools.lru_cache(maxsize=1)
 def _landing_data() -> tuple[dict, list[tuple[str, str]]]:
     return landing.hero_finding(), landing.metrics()
 
@@ -1742,7 +1768,15 @@ def _home_page() -> None:
     with visual_col:
         st.markdown(landing.hero_visual(finding), unsafe_allow_html=True)
     st.markdown(landing.metric_strip(numbers), unsafe_allow_html=True)
-    st.markdown(landing.steps(), unsafe_allow_html=True)
+    st.markdown(landing.layers_intro(), unsafe_allow_html=True)
+    for i, picture in enumerate(_layer_visuals()):
+        with st.container(key=f"lp_layer_{i}"):
+            cols = st.columns([1, 1.1], gap="large", vertical_alignment="center")
+            text_col, picture_col = (cols[0], cols[1]) if i % 2 == 0 else (cols[1], cols[0])
+            text_col.markdown(landing.layer_text(i), unsafe_allow_html=True)
+            text_col.button(landing.LAYERS[i][4], key=f"lp_layer_go_{i}", icon=":material/arrow_forward:",
+                            on_click=functools.partial(_go, landing.LAYERS[i][5]))
+            picture_col.markdown(picture, unsafe_allow_html=True)
     st.markdown(landing.issue_classes(), unsafe_allow_html=True)
     with st.container(key="lp_cta"):
         st.markdown(landing.closing(), unsafe_allow_html=True)
@@ -1774,16 +1808,13 @@ def _main() -> None:
     st.set_page_config(page_title="Aatron", page_icon=":material/code_blocks:", layout="wide")
     st.markdown(_APP_CSS, unsafe_allow_html=True)
     _preserve_state()
-    left_col, center_col, right_col = st.columns([1.32, 4.36, 1.32], gap="small")
-    with left_col:
-        _left_project_sidebar()
-    with right_col:
-        _right_nav_sidebar()
-    with center_col:
+    _top_nav()
+    _scroll_to_top()
+    with st.container(key="qs_page"):
         page_id = st.session_state.get("active_page", DEFAULT_PAGE)
         PAGE_RENDERERS.get(page_id, _home_page)()
-        st.markdown('<div class="qs-bottom-spacer"></div><div class="qs-center-stage"></div>',
-                    unsafe_allow_html=True)
+        st.markdown('<div class="qs-center-stage"></div>', unsafe_allow_html=True)
+    _footer()
 
 
 _main()
