@@ -30,5 +30,37 @@ class MatchStatementTests(unittest.TestCase):
         self.assertEqual(red_findings(code), [("RED005", 5), ("RED006", 8)])
 
 
+
+class UnreachableCodeTests(unittest.TestCase):
+    def test_code_after_if_else_where_every_branch_returns(self):
+        code = "def _f(x):\n    if x:\n        return 1\n    else:\n        return 2\n    print('dead')\n"
+        self.assertEqual(red_findings(code), [("RED005", 6)])
+        self.assertIn("if/else", next(f.message for f in analyze(code).findings if f.rule == "RED005"))
+
+    def test_elif_chain_and_mixed_exits(self):
+        code = (
+            "def _f(items):\n"
+            "    for x in items:\n"
+            "        if x > 0:\n"
+            "            break\n"
+            "        elif x < 0:\n"
+            "            raise ValueError(x)\n"
+            "        else:\n"
+            "            continue\n"
+            "        print('dead')\n"
+        )
+        self.assertEqual(red_findings(code), [("RED005", 9)])
+
+    def test_if_without_else_or_with_a_falling_branch_is_reachable(self):
+        no_else = "def _f(x):\n    if x:\n        return 1\n    print('reachable')\n"
+        one_branch_falls = ("def _f(x):\n    if x:\n        return 1\n    else:\n        print(x)\n"
+                            "    print('reachable')\n")
+        elif_without_else = ("def _f(x):\n    if x > 0:\n        return 1\n    elif x < 0:\n        return -1\n"
+                             "    print('reachable')\n")
+        for code in (no_else, one_branch_falls, elif_without_else):
+            with self.subTest(code=code):
+                self.assertEqual(red_findings(code), [])
+
+
 if __name__ == "__main__":
     unittest.main()

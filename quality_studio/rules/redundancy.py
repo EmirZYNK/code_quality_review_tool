@@ -185,11 +185,30 @@ def _duplicate_blocks(ctx: Context, skip: list[tuple[int, int]]) -> None:
             ctx.report("RED003", ctx.tree, f"Tekrarlanan blok (satır {first[0]}-{first[1]} ile aynı)", line=span[0])
 
 
+def _always_exits(stmt: ast.stmt) -> bool:
+    """True when control can never fall through to the statement after ``stmt``.
+
+    Besides return/raise/break/continue this covers an if/elif/else chain whose every
+    branch exits. An ``if`` without ``else`` can always fall through, so it never counts.
+    """
+    if isinstance(stmt, _TERMINATORS):
+        return True
+    if isinstance(stmt, ast.If):
+        return bool(stmt.orelse) and _block_exits(stmt.body) and _block_exits(stmt.orelse)
+    return False
+
+
+def _block_exits(block: list[ast.stmt]) -> bool:
+    return any(_always_exits(stmt) for stmt in block)
+
+
 def _dead_code_and_pass(ctx: Context) -> None:
     for block in statement_lists(ctx.tree):
         for index, stmt in enumerate(block[:-1]):
-            if isinstance(stmt, _TERMINATORS):
-                ctx.report("RED005", block[index + 1], "Erişilemeyen kod")
+            if _always_exits(stmt):
+                message = ("Erişilemeyen kod (önceki if/else zincirinin bütün dalları çıkıyor)"
+                           if isinstance(stmt, ast.If) else "Erişilemeyen kod")
+                ctx.report("RED005", block[index + 1], message)
                 break
         if len(block) > 1:
             for stmt in block:
