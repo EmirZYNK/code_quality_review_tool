@@ -119,9 +119,9 @@ RULES: dict[str, RuleMeta] = dict(
         _meta("RED005", "Erişilemeyen kod", "Redundancy", "low", "high",
               "return/raise/break/continue sonrasındaki satırlar hiç çalışmaz.",
               "Ölü satırları silin veya akışı düzeltin."),
-        _meta("RED006", "Gereksiz pass", "Redundancy", "low", "high",
-              "Bloğun başka ifadeleri varsa pass'in etkisi yoktur.",
-              "pass satırını silin."),
+        _meta("RED006", "Gereksiz pass / ...", "Redundancy", "low", "high",
+              "Bloğun başka ifadeleri varsa pass'in (ve yer tutucu '...'nın) etkisi yoktur.",
+              "pass / ... satırını silin."),
         # --- YZ üretimi göstergeleri (olasılıksal) ------------------------
         _meta("AIP001", "Geçici değişken hemen döndürülüyor", "AI Pattern", "info", "low",
               "Bir isme atayıp hemen döndürmek, üretilmiş kodda sık görülen bir alışkanlıktır.",

@@ -103,6 +103,20 @@ class GroundTruthTests(unittest.TestCase):
         positives = {r for c in CASES for r in c.expected}
         self.assertEqual(set(RULES) - positives, set())
 
+    def test_redundancy_rules_have_enough_positive_and_negative_cases(self):
+        """Every RED rule needs >= 4 cases where it must fire and >= 3 look-alikes where it must not.
+
+        A negative case for a rule is one whose id starts with that rule's id but which does
+        not list the rule, e.g. 'red005_if_without_else_ok' for RED005.
+        """
+        for rule in ("RED001", "RED002", "RED003", "RED004", "RED005", "RED006"):
+            prefix = rule.lower() + "_"
+            positives = [c.id for c in CASES if rule in c.expected]
+            negatives = [c.id for c in CASES if c.id.startswith(prefix) and rule not in c.expected]
+            with self.subTest(rule=rule):
+                self.assertGreaterEqual(len(positives), 4, positives)
+                self.assertGreaterEqual(len(negatives), 3, negatives)
+
     def test_only_documented_limitations_disagree(self):
         report = evaluate()
         for mismatch in report["mismatches"]:

@@ -154,6 +154,29 @@ class CliTests(unittest.TestCase):
             code, out, _ = self.run_cli(str(Path(folder) / "bad.py"), "--format", "json")
             self.assertEqual(json.loads(out)["files"][0]["path"], "bad.py")
 
+    def test_skipped_files_are_reported_in_every_format(self):
+        with tempfile.TemporaryDirectory() as folder:
+            self.write(folder, "good.py", "print(1)\n")
+            (Path(folder) / "latin1.py").write_bytes(b"\xff\xfe bad")
+            code, out, _ = self.run_cli(folder)
+            self.assertEqual(code, 0)  # a skipped file does not change the exit code
+            self.assertIn("latin1.py: UTF-8 değil; dosya atlandı", out)
+            self.assertIn("1 dosya analiz edilemedi", out)
+            code, out, _ = self.run_cli(folder, "--format", "json")
+            self.assertEqual(json.loads(out)["skipped"][0]["path"], "latin1.py")
+            code, out, _ = self.run_cli(folder, "--format", "sarif")
+            notes = json.loads(out)["runs"][0]["invocations"][0]["toolExecutionNotifications"]
+            self.assertEqual(notes[0]["locations"][0]["physicalLocation"]["artifactLocation"]["uri"], "latin1.py")
+            self.assertEqual(notes[0]["level"], "warning")
+
+    def test_nothing_skipped_keeps_reports_clean(self):
+        with tempfile.TemporaryDirectory() as folder:
+            self.write(folder, "good.py", "print(1)\n")
+            _, out, _ = self.run_cli(folder)
+            self.assertNotIn("analiz edilemedi", out)
+            _, out, _ = self.run_cli(folder, "--format", "json")
+            self.assertEqual(json.loads(out)["skipped"], [])
+
     def test_multiple_paths(self):
         with tempfile.TemporaryDirectory() as folder:
             first = self.write(folder, "a.py", "x = eval('1')\n")
