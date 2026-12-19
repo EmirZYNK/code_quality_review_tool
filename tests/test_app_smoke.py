@@ -29,6 +29,9 @@ class _Stub:
     def __exit__(self, *exc):
         return False
 
+    def popover(self, *args, **kwargs):
+        return _Stub(self.owner)
+
     def __getattr__(self, name):
         if name in _WIDGETS and self.owner is not None:
             return getattr(self.owner, name)
@@ -63,6 +66,9 @@ class FakeStreamlit(types.ModuleType):
         return _Stub()
 
     def container(self, *args, **kwargs):
+        return _Stub(self)
+
+    def popover(self, *args, **kwargs):
         return _Stub(self)
 
     def spinner(self, *args, **kwargs):
