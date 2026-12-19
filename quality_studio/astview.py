@@ -1,6 +1,6 @@
-"""Statik analizin görünür kılınması: AST ağacı, hangi bulgunun hangi düğümde çıktığı ve özetler.
+"""Makes the static analysis visible: the AST, which finding came from which node, and summaries.
 
-Hiçbir kod çalıştırılmaz; yalnızca `ast` ile ayrıştırma yapılır.
+No code is executed; the source is only parsed with `ast`. Labels shown in the UI stay Turkish.
 """
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from collections import Counter
 from .models import CATEGORY_TR
 from .rules import RULES
 
-# En sık görülen düğüm türlerinin kısa Türkçe karşılıkları.
+# Short Turkish labels (shown in the UI) for the most common node types.
 NODE_TR = {
     "Module": "modül (dosyanın kökü)",
     "FunctionDef": "fonksiyon tanımı",
@@ -46,7 +46,7 @@ NODE_TR = {
 
 
 def node_tr(name: str) -> str:
-    """Düğüm türünün kısa Türkçe açıklaması (bilinmiyorsa türün kendi adı)."""
+    """Short Turkish label of a node type (the type name itself when unknown)."""
     return NODE_TR.get(name, name)
 
 
@@ -81,12 +81,12 @@ def _flag_map(findings: list[dict]) -> dict[tuple[int, int], list[str]]:
 
 
 def tree_text(code: str, findings: list[dict], *, only_flagged: bool = False, max_rows: int = 400) -> str:
-    """AST ağacını girintili metin olarak verir; bulgu çıkan düğümler '⚠ KURAL' ile işaretlenir."""
+    """Return the AST as indented text; nodes with findings are marked '⚠ RULE'."""
     tree = ast.parse(code)
     flags = _flag_map(findings)
     used: set[tuple[int, int]] = set()
 
-    # Aynı konumu paylaşan düğümlerden (ör. Expr ve Call) yalnızca ilkini işaretle.
+    # Of nodes sharing a position (e.g. Expr and its Call) mark only the first one.
     marks: dict[int, list[str]] = {}
     for node in ast.walk(tree):
         position = _position(node)
@@ -118,7 +118,7 @@ def tree_text(code: str, findings: list[dict], *, only_flagged: bool = False, ma
 
 
 def finding_nodes(code: str, findings: list[dict]) -> list[dict]:
-    """Her bulgu için: hangi satırda, hangi AST düğümlerinde ortaya çıktığı."""
+    """For every finding: its line and the AST nodes it was raised on."""
     tree = ast.parse(code)
     by_position: dict[tuple[int, int], list[str]] = {}
     by_line: dict[int, list[str]] = {}
@@ -144,13 +144,13 @@ def finding_nodes(code: str, findings: list[dict]) -> list[dict]:
 
 
 def category_counts(findings: list[dict]) -> dict[str, int]:
-    """Türkçe kategori adına göre bulgu sayıları."""
+    """Finding counts per (Turkish) category name."""
     counts = Counter(CATEGORY_TR.get(f["category"], f["category"]) for f in findings)
     return dict(counts.most_common())
 
 
 def rule_table(findings: list[dict]) -> list[dict]:
-    """Tüm kural kataloğu; bu kodda kaç kez tetiklendiği ile birlikte."""
+    """The whole rule catalogue, with how many times each rule fired on this code."""
     fired = Counter(f["rule"] for f in findings)
     rows = []
     for meta in RULES.values():
