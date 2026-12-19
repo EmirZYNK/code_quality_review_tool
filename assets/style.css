@@ -503,3 +503,44 @@ b.warn { background: var(--amber-soft); color: var(--amber); }
 /* Proje sayfasının dosya paneli: dosya adları tek satır */
 [data-testid="stColumn"]:has(.qs-left-rail) .stButton button { min-height: 42px !important; padding: 6px 14px !important; }
 [data-testid="stColumn"]:has(.qs-left-rail) .stButton button p { white-space: nowrap !important; overflow: hidden !important; text-overflow: ellipsis !important; }
+
+/* ================================================================ Ana sayfa: tıklanabilir sorun sınıfı kartları
+   Kartın üstüne şeffaf bir buton yerleşir; tıklanınca o sınıfın kuralları satırın hemen altında açılır. */
+.st-key-lp_classes { background: var(--rail); border-radius: 26px; padding: 8px 30px 30px !important; margin-top: 40px; }
+.st-key-lp_classes .lp-classes-head { padding-top: 34px; }
+.st-key-lp_classes [data-testid="stHorizontalBlock"] { gap: 14px !important; margin-bottom: 14px; }
+[class*="st-key-lp_class_box_"] { position: relative; gap: 0 !important; height: 100%; }
+[class*="st-key-lp_class_box_"] .lp-class { min-height: 196px; padding-bottom: 62px; text-align: left;
+  transition: border-color .15s, box-shadow .15s, background .15s; }
+[class*="st-key-lp_class_box_"]:hover .lp-class { border-color: var(--blue); box-shadow: 0 8px 22px rgba(0, 107, 255, .10); }
+.lp-class.active { border: 2px solid var(--blue); background: #FFFFFF; box-shadow: 0 8px 22px rgba(0, 107, 255, .14); }
+[class*="st-key-lp_class_box_"] [data-testid="stElementContainer"]:has(.stButton) {
+  position: absolute !important; inset: 0; z-index: 2; margin: 0 !important; width: 100% !important; }
+[class*="st-key-lp_class_box_"] .stButton, [class*="st-key-lp_class_box_"] .stButton > div,
+[class*="st-key-lp_class_box_"] .stButton button { height: 100% !important; width: 100% !important; }
+[class*="st-key-lp_class_box_"] .stButton button {
+  background: transparent !important; border: none !important; box-shadow: none !important; border-radius: 18px !important;
+  display: flex !important; align-items: flex-end !important; justify-content: flex-start !important; padding: 0 20px 18px !important;
+}
+[class*="st-key-lp_class_box_"] .stButton button > div { justify-content: flex-start !important; flex-direction: row-reverse; gap: 4px; }
+[class*="st-key-lp_class_box_"] .stButton button p { color: var(--blue) !important; font-weight: 700 !important; font-size: 15px !important; }
+[class*="st-key-lp_class_box_"] .stButton button [data-testid="stIconMaterial"] { color: var(--blue) !important; }
+[class*="st-key-lp_class_box_"] .stButton button:hover { background: transparent !important; }
+/* Açılan kural paneli */
+.st-key-lp_rules_panel { background: #FFFFFF; border: 1px solid var(--border); border-top: 4px solid var(--blue); border-radius: 20px;
+  padding: 24px 26px 22px !important; margin: 0 0 18px; box-shadow: var(--shadow); }
+.lp-rules-head { display: flex; align-items: baseline; gap: 12px; margin-bottom: 14px; }
+.lp-rules-head .lp-h3 { font-size: 1.5rem; margin: 0; }
+.lp-rules-head > span { font-size: 13px; font-weight: 700; color: var(--blue); background: var(--blue-soft); padding: 4px 12px; border-radius: 999px; }
+.lp-rules-note { background: var(--amber-soft); color: #7A5310; border-radius: 12px; padding: 10px 14px; font-size: 14px; margin-bottom: 14px; }
+.lp-rules { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.lp-rule { border: 1px solid var(--border); border-radius: 14px; padding: 16px 18px; background: var(--rail); text-align: left; }
+.lp-rule-head { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
+.qs-pill.lp-rule-id { background: var(--navy); color: #FFFFFF; }
+.lp-rule-name { font-size: 1.05rem; font-weight: 800; color: var(--navy); margin-bottom: 8px; }
+.lp-rule .lp-h5 { margin-top: 8px; }
+.lp-rule p { margin: 0; font-size: 14px; line-height: 1.55; color: var(--text); }
+.st-key-lp_rules_catalog button { border-color: var(--blue) !important; margin-top: 6px; }
+.st-key-lp_rules_catalog button p, .st-key-lp_rules_catalog [data-testid="stIconMaterial"] { color: var(--blue) !important; }
+.st-key-lp_rules_catalog button > div { flex-direction: row-reverse; }
+@media (max-width: 1100px) { .lp-rules { grid-template-columns: 1fr; } }

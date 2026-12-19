@@ -14,7 +14,7 @@ from .astview import tree_text
 from .engine import analyze
 from .evaluation import evaluate
 from .ground_truth import CASES
-from .models import SEVERITY_TR
+from .models import CATEGORY_TR, NON_DEFECT_CATEGORIES, SEVERITY_TR
 from .rules import RULES
 
 # A small, flawed function: the first screen shows what the tool does on real output.
@@ -116,6 +116,53 @@ def issue_classes() -> str:
         for title, cats, text in ISSUE_CLASSES)
     return ('<div class="lp-section lp-soft"><div class="lp-eyebrow">Ne bulur</div>'
             f'<div class="lp-h2">Altı sorun sınıfı, ayrı ayrı sınıflandırılır</div><div class="lp-classes">{cards}</div></div>')
+
+
+# --------------------------------------------------------------------------- Issue classes with their rules
+
+def class_rules(index: int) -> list:
+    """Rules of one issue class (ISSUE_CLASSES[index]), ordered by rule id."""
+    categories = ISSUE_CLASSES[index][1]
+    return sorted((meta for meta in RULES.values() if meta.category in categories), key=lambda m: m.id)
+
+
+def classes_head() -> str:
+    """Heading of the clickable issue-class grid."""
+    return ('<div class="lp-section lp-classes-head"><div class="lp-eyebrow">Ne bulur</div>'
+            '<div class="lp-h2">Altı sorun sınıfı, ayrı ayrı sınıflandırılır</div>'
+            '<p class="lp-sub">Bir karta tıklayın: o sınıfın kuralları, nedenleri ve düzeltme önerileriyle açılır.</p></div>')
+
+
+def class_card(index: int, active: bool = False) -> str:
+    """One issue-class card. The "show rules" button over it is added by app.py."""
+    title, _, text = ISSUE_CLASSES[index]
+    return (f'<div class="lp-class{" active" if active else ""}"><div class="lp-class-head"><div class="lp-h4">{escape(title)}</div>'
+            f'<span>{len(class_rules(index))} kural</span></div><p>{escape(text)}</p></div>')
+
+
+def class_panel(index: int) -> str:
+    """The rules of one issue class: id, severity, CWE, name, why it is a problem and how to fix it."""
+    title, categories, _ = ISSUE_CLASSES[index]
+    rules = class_rules(index)
+    mixed = len(categories) > 1
+    cards = []
+    for meta in rules:
+        pills = (f'<span class="qs-pill lp-rule-id">{escape(meta.id)}</span>'
+                 f'<span class="qs-pill {escape(meta.severity)}">{escape(SEVERITY_TR.get(meta.severity, meta.severity))}</span>')
+        if mixed:
+            pills += f'<span class="qs-pill">{escape(CATEGORY_TR.get(meta.category, meta.category))}</span>'
+        if meta.cwe:
+            pills += f'<span class="qs-pill">{escape(meta.cwe)}</span>'
+        cards.append(f'<div class="lp-rule"><div class="lp-rule-head">{pills}</div>'
+                     f'<div class="lp-rule-name">{escape(meta.name)}</div>'
+                     f'<div class="lp-h5">Neden sorun?</div><p>{escape(meta.why)}</p>'
+                     f'<div class="lp-h5">Nasıl düzelir?</div><p>{escape(meta.fix)}</p></div>')
+    note = ""
+    if set(categories) & NON_DEFECT_CATEGORIES:
+        note = ('<div class="lp-rules-note">Bu kurallar hata değil, kodun YZ ile üretilmiş olabileceğine dair '
+                'göstergedir: raporda görünür ama kalite skorunu düşürmez.</div>')
+    return (f'<div class="lp-rules-head"><div class="lp-h3">{escape(title)}</div><span>{len(rules)} kural</span></div>'
+            f'{note}<div class="lp-rules">{"".join(cards)}</div>')
 
 
 def closing() -> str:
