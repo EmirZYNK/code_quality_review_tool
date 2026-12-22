@@ -15,7 +15,7 @@ import streamlit.components.v1 as components
 from quality_studio.astview import category_counts, finding_nodes, rule_table, tree_text
 from quality_studio.benchmark import BenchmarkOptions, benchmark, docker_status, summarize
 from quality_studio.codeview import render_code
-from quality_studio.compare import evaluate_dataset, load_dataset
+from quality_studio.compare import evaluate_dataset, load_dataset, load_tasks, paired_comparison
 from quality_studio.diffview import render_side_by_side
 from quality_studio.engine import analyze
 from quality_studio.evaluation import evaluate
@@ -598,6 +598,26 @@ def _label_summary(result: dict) -> None:
                   for k, s in result["labels"].items()], hide_index=True)
 
 
+def _paired_panel(raw: bytes, labels: list[str]) -> None:
+    """Paired (same task) comparison, shown only when the CSV has a 'task' column."""
+    rows = load_tasks(raw)
+    if not rows or len(labels) < 2:
+        return
+    st.markdown("**Paired comparison (same task under every label)**")
+    st.caption("Wilcoxon signed-rank on per-task mean densities; rank-biserial is the paired effect size "
+               "(+1: first label always higher). Needs at least 6 tasks present under both labels.")
+    for index, first in enumerate(labels):
+        for second in labels[index + 1:]:
+            paired = paired_comparison(rows, first, second)
+            st.write(f"{first} vs {second}: {paired['paired_tasks']} paired tasks")
+            table = []
+            for key, name in (("defect_density", "Defect density"), ("ai_indicator_density", "AI-indicator density")):
+                stat = paired[key]
+                table.append({"metric": name, **({k: v for k, v in stat.items() if k != "computable"}
+                                                 if stat["computable"] else {"note": stat["reason"]})})
+            st.dataframe(table, hide_index=True)
+
+
 def _dataset_tab() -> None:
     st.write("`etiket,kod` sütunlu bir CSV yükleyin; her satır bir örnektir (bkz. `data/example_dataset.csv`). "
              "`human` ve `ai` gibi kaynağı belgelenmiş etiketler kullanın; yazarlık asla tahmin edilmez.")
@@ -619,6 +639,7 @@ def _dataset_tab() -> None:
         st.markdown(f"**{pair['a']} ve {pair['b']}** (n = {pair['n_a']} / {pair['n_b']})")
         st.dataframe(_comparison_rows(pair), hide_index=True)
         st.caption(f"Sözdizimi hata oranı farkı (Fisher exact p): {pair['syntax_error_fisher_p']}")
+    _paired_panel(upload.getvalue(), sorted(result["labels"]))
     st.download_button("Değerlendirme JSON'unu indir", json.dumps(result, indent=2, ensure_ascii=False),
                        file_name="evaluation.json")
 
