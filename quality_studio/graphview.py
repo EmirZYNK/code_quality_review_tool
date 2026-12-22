@@ -60,7 +60,10 @@ display:flex;align-items:center;gap:14px;font-size:12px;overflow:hidden;white-sp
     <span><i class="dot" style="background:#22c55e"></i>Temiz</span>
     <span>· Kutuları sürükleyebilir, üzerine gelip bağlantıları vurgulayabilirsiniz</span>
   </div>
-  <button class="btn" id="resetBtn">Düzeni Sıfırla</button>
+  <div>
+    <button class="btn" id="fsBtn">⛶ Tam Ekran</button>
+    <button class="btn" id="resetBtn">Düzeni Sıfırla</button>
+  </div>
 </div>
 <div class="wrap"><svg id="canvas"></svg></div>
 <div class="detail" id="detail"><span>Bir dosyaya tıklayın veya üzerine gelin: sınıflar, fonksiyonlar ve bağlantılar burada görünür.</span></div>
@@ -207,6 +210,17 @@ function attachEvents(g, id) {
 }
 
 svg.addEventListener("mousedown", () => { selected = null; highlight(null); });
+const fsBtn = document.getElementById("fsBtn");
+fsBtn.addEventListener("click", () => {
+  if (document.fullscreenElement) { document.exitFullscreen(); return; }
+  const fail = () => { detail.textContent = "Tarayıcı tam ekrana izin vermedi."; };
+  const root = document.documentElement;
+  if (!root.requestFullscreen) { fail(); return; }
+  root.requestFullscreen().catch(fail);
+});
+document.addEventListener("fullscreenchange", () => {
+  fsBtn.textContent = document.fullscreenElement ? "✕ Tam Ekrandan Çık" : "⛶ Tam Ekran";
+});
 document.getElementById("resetBtn").addEventListener("click", () => {
   for (const o of orig) pos[o.id] = {x: o.x, y: o.y};
   selected = null;
