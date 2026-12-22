@@ -2,7 +2,10 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from html import escape
+
+from .codefont import STACK
 
 from . import __version__
 from .models import AnalysisResult
@@ -12,19 +15,27 @@ SARIF_SCHEMA = "https://json.schemastore.org/sarif-2.1.0.json"
 _SARIF_LEVEL = {"info": "note", "low": "note", "medium": "warning", "high": "error", "critical": "error"}
 
 
-def to_json(entries: list[tuple[str, AnalysisResult]]) -> str:
-    """JSON report for one or more analysed files."""
+def to_json(entries: list[tuple[str, AnalysisResult]], skipped: Sequence[tuple[str, str]] = ()) -> str:
+    """JSON report for one or more analysed files; ``skipped`` lists (path, reason) of files not analysed."""
     payload = {
         "tool": "quality-studio",
         "version": __version__,
         "source_executed": False,
         "files": [{"path": path, **result.to_dict()} for path, result in entries],
+        "skipped": [{"path": path, "reason": reason} for path, reason in skipped],
     }
     return json.dumps(payload, indent=2, ensure_ascii=False)
 
 
-def to_sarif(entries: list[tuple[str, AnalysisResult]]) -> str:
-    """SARIF 2.1.0 report for CI code-scanning tools."""
+def _skipped_notifications(skipped: Sequence[tuple[str, str]]) -> list[dict]:
+    """SARIF toolExecutionNotifications for files that were not analysed."""
+    return [{"level": "warning", "message": {"text": f"Dosya analiz edilmedi: {reason}"},
+             "locations": [{"physicalLocation": {"artifactLocation": {"uri": path.replace("\\", "/")}}}]}
+            for path, reason in skipped]
+
+
+def to_sarif(entries: list[tuple[str, AnalysisResult]], skipped: Sequence[tuple[str, str]] = ()) -> str:
+    """SARIF 2.1.0 report for CI code-scanning tools; skipped files become tool notifications."""
     rule_ids = list(RULES)
     rules = [
         {
@@ -63,20 +74,26 @@ def to_sarif(entries: list[tuple[str, AnalysisResult]]) -> str:
         "version": "2.1.0",
         "runs": [{
             "tool": {"driver": {"name": "quality-studio", "version": __version__, "rules": rules}},
+            "invocations": [{"executionSuccessful": True,
+                             "toolExecutionNotifications": _skipped_notifications(skipped)}],
             "results": results,
         }],
     }
     return json.dumps(document, indent=2, ensure_ascii=False)
 
 
-def to_text(entries: list[tuple[str, AnalysisResult]]) -> str:
-    """One line per finding plus a summary line."""
+def to_text(entries: list[tuple[str, AnalysisResult]], skipped: Sequence[tuple[str, str]] = ()) -> str:
+    """One line per finding, one warning per skipped file, plus a summary line."""
     lines: list[str] = []
     for path, result in entries:
         for finding in result.findings:
             lines.append(f"{path}:{finding.line}: {finding.rule} [{finding.severity}] {finding.message}")
+    lines += [f"{path}: {reason}" for path, reason in skipped]
     total = sum(len(r.findings) for _, r in entries)
-    lines.append(f"{len(entries)} dosyada {total} bulgu.")
+    summary = f"{len(entries)} dosyada {total} bulgu."
+    if skipped:
+        summary += f" {len(skipped)} dosya analiz edilemedi."
+    lines.append(summary)
     return "\n".join(lines)
 
 
@@ -98,7 +115,7 @@ def to_html(before: tuple[str, AnalysisResult], after: tuple[str, AnalysisResult
     if after:
         body += _section("Sonra", *after)
     style = ("body{font:15px system-ui;max-width:1100px;margin:40px auto;padding:0 20px;background:#0d1117;color:#e6edf3}"
-             "pre{overflow:auto;background:#161b22;padding:20px;border-radius:8px}"
+             f"pre{{overflow:auto;background:#161b22;padding:20px;border-radius:8px;font:13px/1.6 {STACK}}}"
              "table{border-collapse:collapse;width:100%;font-size:13px}"
              "th,td{border:1px solid #30363d;padding:9px;text-align:left}section{margin-bottom:36px}h1{color:#5eead4}")
     return ("<!doctype html><html lang=\"tr\"><head><meta charset=\"utf-8\">"

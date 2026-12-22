@@ -205,6 +205,184 @@ CASES: list[Case] = [
     _c("red005_reachable_ok", "def _f(x):\n    if x:\n        return 1\n    return 2\n"),
     _c("red006_redundant_pass", "def _f():\n    print(1)\n    pass\n", "RED006"),
     _c("red006_lone_pass_ok", "def _f():\n    pass\n"),
+    # -- RED001 (unused import): more positives, look-alike negatives, one limitation
+    _c("red001_unused_alias", "import numpy as np\nprint(1)\n", "RED001"),
+    _c("red001_unused_inside_function", "def _f():\n    import json\n    return 1\n", "RED001", "AIP008"),
+    _c("red001_unused_dotted", "import os.path\nprint(1)\n", "RED001"),
+    _c("red001_used_in_fstring_ok", "import math\nprint(f'{math.pi:.2f}')\n"),
+    _c("red001_used_in_decorator_ok", "import functools\n\n@functools.lru_cache\ndef _f(x):\n    return x * 2\n"),
+    _c("red001_explicit_reexport_ok", "from .models import User as User\n"),
+    _c("red001_rebound_before_use", "import json\njson = {'a': 1}\nprint(json)\n", "RED001",
+       note="bilinen sınırlama: import, kullanılmadan önce aynı adla yeniden atanıyor"),
+    # -- RED002 (unused local variable)
+    _c("red002_unused_except_name", """\
+        def _f():
+            try:
+                connect()
+            except ValueError as err:
+                return None
+            return 1
+        """, "RED002"),
+    _c("red002_unused_annotated", "def _f():\n    count: int = compute()\n    return 1\n", "RED002"),
+    _c("red002_unused_among_used", "def _f(a):\n    total = a + 1\n    debug = a * 2\n    return total\n", "RED002"),
+    _c("red002_used_in_fstring_ok", "def _f():\n    name = compute()\n    return f'merhaba {name}'\n"),
+    _c("red002_locals_ok", "def _f():\n    name = compute()\n    return '{name}'.format(**locals())\n"),
+    _c("red002_tuple_unpacking_ok", "def _f():\n    first, second = pair()\n    return first\n",
+       note="tasarım kararı: pyflakes/ruff gibi demet açmada kullanılmayan ad bildirilmez"),
+    _c("red002_walrus_unused", "def _f(a):\n    if (n := len(a)) > 3:\n        return a\n    return []\n", "RED002",
+       note="bilinen sınırlama: := ile atanan ad izlenmiyor"),
+    # -- RED003 (duplicate block)
+    _c("red003_repeated_in_same_function", """\
+        def _f(a):
+            x = a * 2 + 1
+            y = x * x - a
+            z = y // 3 + x
+            print(z)
+            x = a * 2 + 1
+            y = x * x - a
+            z = y // 3 + x
+            print(z)
+        """, "RED003"),
+    _c("red003_repeated_in_branches", """\
+        def _f(a, flag):
+            if flag:
+                x = a * 2 + 1
+                y = x * x - a
+                z = y // 3 + x
+                print(z)
+            else:
+                x = a * 2 + 1
+                y = x * x - a
+                z = y // 3 + x
+                print(z)
+        """, "RED003"),
+    _c("red003_repeated_at_module_level", """\
+        x = base * 2 + 1
+        y = x * x - base
+        z = y // 3 + x
+        print(z)
+        x = base * 2 + 1
+        y = x * x - base
+        z = y // 3 + x
+        print(z)
+        """, "RED003"),
+    _c("red003_short_repeat_ok", "def _f(a):\n    print(a)\n    print(a + 1)\n    print(a)\n    print(a + 1)\n"),
+    _c("red003_different_constants_ok", """\
+        def _f(a):
+            x = a * 2 + 1
+            y = x * x - a
+            z = y // 3 + x
+            print(z)
+            x = a * 5 + 7
+            y = x * x + a
+            z = y // 9 - x
+            print(z)
+        """),
+    _c("red003_renamed_block", """\
+        def _f(a):
+            x = a * 2 + 1
+            y = x * x - a
+            z = y // 3 + x
+            print(z)
+            p = a * 2 + 1
+            q = p * p - a
+            r = q // 3 + p
+            print(r)
+        """, "RED003", note="bilinen sınırlama: blok düzeyinde yeniden adlandırılmış kopyalar görülmez"),
+    # -- RED004 (duplicate function)
+    _c("red004_renamed_copy", """\
+        def _first(items):
+            total = 0
+            for item in items:
+                if item > 0:
+                    total += item * 2
+            return total
+
+        def _second(values):
+            acc = 0
+            for value in values:
+                if value > 0:
+                    acc += value * 2
+            return acc
+        """, "RED004"),
+    _c("red004_methods_in_two_classes", """\
+        class _Cart:
+            def total(self, items):
+                result = 0
+                for item in items:
+                    if item.price > 0:
+                        result += item.price * item.qty
+                return result
+
+        class _Order:
+            def total(self, items):
+                result = 0
+                for item in items:
+                    if item.price > 0:
+                        result += item.price * item.qty
+                return result
+        """, "RED004", "CQ103"),
+    _c("red004_async_copy", """\
+        async def _load_users(client):
+            rows = await client.fetch('users')
+            for row in rows:
+                if row.active:
+                    print(row.name)
+            return len(rows)
+
+        async def _load_admins(client):
+            rows = await client.fetch('users')
+            for row in rows:
+                if row.active:
+                    print(row.name)
+            return len(rows)
+        """, "RED004"),
+    _c("red004_different_helpers_ok", """\
+        def _parse_all(rows):
+            out = []
+            for row in rows:
+                if row:
+                    out.append(parse(row) * 2)
+            return out
+
+        def _check_all(rows):
+            out = []
+            for row in rows:
+                if row:
+                    out.append(validate(row) * 2)
+            return out
+        """),
+    _c("red004_tiny_functions_ok", "def _inc(x):\n    return x + 1\n\ndef _next(y):\n    return y + 1\n"),
+    _c("red004_swapped_roles_ok", """\
+        def _a(x, y):
+            for i in range(10):
+                if i > x:
+                    y += i * 2
+            return x - y
+
+        def _b(x, y):
+            for i in range(10):
+                if i > y:
+                    x += i * 2
+            return x - y
+        """),
+    # -- RED005 (unreachable code)
+    _c("red005_after_continue", "def _f(items):\n    for i in items:\n        continue\n        print(i)\n", "RED005"),
+    _c("red005_after_break", "def _f(items):\n    for i in items:\n        break\n        print(i)\n", "RED005"),
+    _c("red005_after_if_else_all_exit", "def _f(x):\n    if x:\n        return 1\n    else:\n        return 2\n    print('x')\n",
+       "RED005"),
+    _c("red005_if_without_else_ok", "def _f(x):\n    if x:\n        return 1\n    print('x')\n"),
+    _c("red005_one_branch_falls_ok", "def _f(x):\n    if x:\n        return 1\n    else:\n        print(x)\n    print('x')\n"),
+    _c("red005_after_sys_exit", "import sys\n\ndef _f():\n    sys.exit(1)\n    print('x')\n", "RED005",
+       note="bilinen sınırlama: sys.exit() gibi çağrıların programı bitirdiği bilinmiyor"),
+    # -- RED006 (redundant pass / ...)
+    _c("red006_pass_after_docstring", "class _Error(Exception):\n    \"\"\"Raised when parsing fails.\"\"\"\n    pass\n",
+       "RED006"),
+    _c("red006_ellipsis_with_statement", "def _f():\n    print(1)\n    ...\n", "RED006"),
+    _c("red006_pass_in_loop_body", "def _f(items):\n    for i in items:\n        print(i)\n        pass\n", "RED006"),
+    _c("red006_lone_ellipsis_ok", "def _f():\n    ...\n"),
+    _c("red006_ellipsis_value_ok", "_DEFAULT = ...\nprint(_DEFAULT)\n"),
+    _c("red006_pass_in_handler_ok", "def _f():\n    try:\n        connect()\n    except ValueError:\n        pass\n", "CQ202"),
     # ---- AI-generation indicators ----------------------------------------
     _c("aip001_temp_return", "def _f(text):\n    result = text.strip()\n    return result\n", "AIP001"),
     _c("aip001_direct_return_ok", "def _f(text):\n    return text.strip()\n"),
@@ -292,4 +470,15 @@ CASES: list[Case] = [
                 log.warning('not a number: %r', text)
                 return None
         """),
+        _c("aip006_len_zero", "def _empty(items):\n    if len(items) == 0:\n        return True\n    return False\n",
+       "AIP006", "AIP007"),
+    _c("aip006_truthiness_ok", "def _empty(items):\n    return not items\n"),
+    _c("aip007_redundant_bool", "def _pos(x):\n    if x > 0:\n        return True\n    else:\n        return False\n",
+       "AIP007"),
+    _c("aip007_direct_bool_ok", "def _pos(x):\n    return x > 0\n"),
+    _c("aip008_local_import", "def _parse(text):\n    import json\n    return json.loads(text)\n", "AIP008"),
+    _c("aip009_range_len", "def _show(items):\n    for i in range(len(items)):\n        print(items[i])\n", "AIP009"),
+    _c("aip009_enumerate_ok", "def _show(items):\n    for i, item in enumerate(items):\n        print(i, item)\n"),
+    _c("aip010_hungarian_names",
+       "def _calc(numbers_list):\n    total_value = sum(numbers_list)\n    return total_value * 2\n", "AIP010"),
 ]

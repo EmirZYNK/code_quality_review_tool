@@ -1,6 +1,8 @@
 """Command-line interface: analyse files, directories or ZIP archives.
 
 Exit codes: 0 = no findings at or above --fail-on, 1 = findings found, 2 = usage or input error.
+Files inside a directory or ZIP that cannot be analysed (not UTF-8, too large) are listed in
+every report format and do not change the exit code.
 """
 from __future__ import annotations
 
@@ -43,12 +45,12 @@ def _load_config(args: argparse.Namespace) -> Config:
     return config.with_disabled(disabled)
 
 
-def _collect(path: Path, config: Config, external: bool):
-    if path.is_dir():
-        return analyzed(scan_directory(path, config))
-    if path.suffix.lower() == ".zip":
-        return analyzed(scan_archive(path.read_bytes(), config))
-    return [(path.name, analyze(path.read_text(encoding="utf-8-sig"), config, external=external))]
+def _collect(path: Path, config: Config, external: bool) -> tuple[list, list[tuple[str, str]]]:
+    """(analysed entries, skipped (path, reason)) for one command-line path."""
+    if path.is_dir() or path.suffix.lower() == ".zip":
+        files = scan_directory(path, config) if path.is_dir() else scan_archive(path.read_bytes(), config)
+        return analyzed(files), [(f["path"], f["error"]) for f in files if f["result"] is None]
+    return [(path.name, analyze(path.read_text(encoding="utf-8-sig"), config, external=external))], []
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -56,11 +58,15 @@ def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     try:
         config = _load_config(args)
-        entries = [item for path in args.paths for item in _collect(path, config, args.external)]
+        entries, skipped = [], []
+        for path in args.paths:
+            analysed, not_analysed = _collect(path, config, args.external)
+            entries += analysed
+            skipped += not_analysed
     except (OSError, ValueError, UnicodeDecodeError) as exc:
         print(f"hata: {exc}", file=sys.stderr)
         return 2
-    report = FORMATS[args.format](entries)
+    report = FORMATS[args.format](entries, skipped)
     if args.output:
         args.output.write_text(report, encoding="utf-8")
     else:

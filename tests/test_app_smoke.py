@@ -29,6 +29,9 @@ class _Stub:
     def __exit__(self, *exc):
         return False
 
+    def popover(self, *args, **kwargs):
+        return _Stub(self.owner)
+
     def __getattr__(self, name):
         if name in _WIDGETS and self.owner is not None:
             return getattr(self.owner, name)
@@ -61,6 +64,12 @@ class FakeStreamlit(types.ModuleType):
 
     def expander(self, *args, **kwargs):
         return _Stub()
+
+    def container(self, *args, **kwargs):
+        return _Stub(self)
+
+    def popover(self, *args, **kwargs):
+        return _Stub(self)
 
     def spinner(self, *args, **kwargs):
         return _Stub()
@@ -127,7 +136,7 @@ class AppSmokeTests(unittest.TestCase):
         self.assertIn("FunctionDef", tree)
 
     def test_review_fix_and_impact_flow(self):
-        fake = FakeStreamlit(pressed={"Kodu analiz et", "Seçili düzeltmeleri uygula"}, checked=True)
+        fake = FakeStreamlit(pressed={"Kodu analiz et", "Düzeltmeleri uygula"}, checked=True)
         _run_app(fake)
         self.assertTrue(fake.session_state.get("hy_after"))
         self.assertEqual(fake.logged("error"), [])
@@ -145,7 +154,7 @@ class AppSmokeTests(unittest.TestCase):
         self.assertTrue(fake.session_state.get("bench_result"))
 
     def test_dynamic_tab_demo_and_local_mode_run(self):
-        fake = FakeStreamlit(pressed={"Hazır örneği yükle (döngüde liste birleştirme)"}, checked=True)
+        fake = FakeStreamlit(pressed={"Örnek kodu yükle"}, checked=True)
         _run_app(fake)
         self.assertIn("def build", fake.session_state["dyn_before"])
         self.assertEqual(fake.session_state["bench_args"], "[3000]")
@@ -157,7 +166,7 @@ class AppSmokeTests(unittest.TestCase):
                   "after": {"median_ms": 1.0, "median_peak_bytes": 1024}}
         with mock.patch("quality_studio.benchmark.benchmark", return_value=result):
             _run_app(fake)
-        tables = [str(a) for a in fake.logged("table")]
+        tables = [str(a) for a in fake.logged("markdown")]  # tables are HTML now (follow the page theme)
         self.assertTrue(any("Dinamik (çalıştırma)" in t for t in tables))
         self.assertEqual(fake.logged("error"), [])
 
@@ -178,8 +187,8 @@ class AppSmokeTests(unittest.TestCase):
 
     def test_hybrid_llm_then_measure_flow_with_mocked_layers(self):
         from quality_studio import llm
-        button = "Hibrit incelemeyi çalıştır (LLM doğrular, açıklar, düzeltir)"
-        fake = FakeStreamlit(pressed={"Kodu analiz et", button, "Önerilen düzeltmeyi ölçerek doğrula"}, checked=True)
+        button = "LLM ile incele"
+        fake = FakeStreamlit(pressed={"Kodu analiz et", button, "Düzeltmeyi çalıştırıp ölç"}, checked=True)
         fake.session_state["llm_key"] = "test-anahtari"
         result = {"ok": True, "mode": "docker", "cases_total": 1, "cases_same": 1, "headline_case": "tipik",
                   "cases": [{"label": "tipik", "same": True, "timed": True, "kind": "ok",
@@ -210,7 +219,7 @@ class AppSmokeTests(unittest.TestCase):
         self.assertIn("fonksiyon yok", warnings)
 
     def test_hybrid_invalid_test_input_json_is_reported_not_run(self):
-        fake = FakeStreamlit(pressed={"Kodu analiz et", "Önerilen düzeltmeyi ölçerek doğrula"}, checked=True)
+        fake = FakeStreamlit(pressed={"Kodu analiz et", "Düzeltmeyi çalıştırıp ölç"}, checked=True)
         fake.session_state["hy_after"] = "def process(value):\n    return 1\n"
         fake.session_state["hy_cases"] = "[bozuk"
         with mock.patch("quality_studio.benchmark.benchmark") as bench:
@@ -251,7 +260,7 @@ class AppSmokeTests(unittest.TestCase):
                  "fix": "f", "status": "unverified", "ast_rules": []}
         data = {**self._llm_data(), "kod": None, "degisiklik_yok": True, "test_girdileri": [], "fonksiyon": None,
                 "aciklamalar": notes, "ek_sorunlar": [extra], "reddedilen_ek": 1, "reddedilen_karar": 0}
-        button = "Hibrit incelemeyi çalıştır (LLM doğrular, açıklar, düzeltir)"
+        button = "LLM ile incele"
         fake = FakeStreamlit(pressed={"Kodu analiz et", button}, checked=True)
         fake.session_state.update(editor=code, llm_key="test-anahtari")
         with mock.patch("quality_studio.hybrid.review_and_fix", return_value=llm.Outcome(data, "canlı", "m")):
@@ -262,7 +271,7 @@ class AppSmokeTests(unittest.TestCase):
         self.assertIn("Girdi sabit bir metin.", markdown)
         self.assertIn("Elenen bulgular", markdown)                     # silinmedi, ayrı grupta duruyor
         self.assertTrue(any("Yüksek önemli bir bulgu elendi" in str(a) for a in fake.logged("warning")))
-        tables = " ".join(str(a) for a in fake.logged("dataframe"))
+        tables = " ".join(str(a) for a in fake.logged("markdown"))  # tables are HTML now
         self.assertIn("Doğrulanmadı (öneri)", tables)                  # AST'nin kaçırdığı sorun etiketli
         self.assertTrue(any("kodda değişiklik önermedi" in str(a) for a in fake.logged("info")))
         self.assertEqual(fake.logged("error"), [])
