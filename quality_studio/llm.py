@@ -72,7 +72,8 @@ BEHAVIOR_RULE = (
     "'degisiklikler' içinde kısaca yaz. Küçük ama güvenli bir iyileştirme, riskli büyük bir yeniden yazmadan iyidir.\n"
 )
 MAX_CODE_CHARS = 20_000
-TIMEOUT_SECONDS = 180
+TIMEOUT_SECONDS = 600
+MAX_OUTPUT_TOKENS = 32000
 
 # Sağlayıcı geçici olarak yoğunsa (5xx) önce aynı modeli kısa beklemelerle yeniden dener, olmazsa yedek modellere geçer.
 RETRY_DELAYS = (2, 4)
@@ -219,7 +220,7 @@ def _complete_anthropic(spec: dict, model: str, key: str, prompt: tuple[str, str
     url = f"{spec['base']}/messages"
     body = {
         "model": model,
-        "max_tokens": 16384,
+        "max_tokens": MAX_OUTPUT_TOKENS,
         "system": system,
         "messages": [{"role": "user", "content": user}],
     }
@@ -321,6 +322,23 @@ def _run_tool_uses(uses: list[dict], tool_executor, trace: list[dict], turn: int
     return results
 
 
+_COMPACT_NOTE = (
+    "Önceki yanıtın uzunluk sınırında kesildi. Aynı JSON'u çok daha kısa yaz: en önemli en fazla 8 karar ve "
+    "5 çapraz bulgu, her metin alanı tek kısa cümle, en fazla 6 test girdisi. Kod yazma."
+)
+
+
+def _retry_compact(settings: Settings, body: dict, model: str, usage: dict, transport) -> tuple[dict, str]:
+    """Kesilen son yanıtı bir kez daha, kısa yazması istenerek alır."""
+    retry = {**body, "system": [*body["system"], {"type": "text", "text": _COMPACT_NOTE}]}
+    data, used_model = _anthropic_post(replace(settings, model=model), retry, transport)
+    _add_usage(usage, data.get("usage"))
+    if data.get("stop_reason") == "max_tokens":
+        spent = (data.get("usage") or {}).get("output_tokens", "?")
+        raise LLMError(f"Proje incelemesi kısa modda da kesildi (model: {used_model}, çıktı: {spent} token).")
+    return data, used_model
+
+
 def complete_with_tools(settings: Settings, prompt: tuple[str, str], tools: list[dict], tool_executor, *,
                         max_turns: int = 6, transport=_http) -> dict:
     """Anthropic Claude ile çok turlu tool-use konuşması yürütür; final metin ve izleme günlüğü döndürür."""
@@ -334,21 +352,25 @@ def complete_with_tools(settings: Settings, prompt: tuple[str, str], tools: list
     usage = {"input_tokens": 0, "output_tokens": 0, "cache_read_input_tokens": 0}
     used_model = settings.resolved_model()
     for turn in range(1, max(1, max_turns) + 1):
-        body = {"model": used_model, "max_tokens": 16384,
+        body = {"model": used_model, "max_tokens": MAX_OUTPUT_TOKENS,
                 "system": sys_blocks, "tools": tool_blocks, "messages": messages}
         data, used_model = _anthropic_post(replace(settings, model=used_model), body, transport)
         _add_usage(usage, data.get("usage"))
         blocks = data.get("content") or []
         uses = [b for b in blocks if isinstance(b, dict) and b.get("type") == "tool_use"]
         if not uses:
+            if data.get("stop_reason") == "max_tokens":
+                data, used_model = _retry_compact(settings, body, used_model, usage, transport)
             return {"text": _anthropic_text(data), "model": used_model, "trace": trace, "turns": turn, "usage": usage}
         messages.append({"role": "assistant", "content": blocks})
         results = _run_tool_uses(uses, tool_executor, trace, turn, turn == max_turns)
         messages.append({"role": "user", "content": results})
-    body = {"model": used_model, "max_tokens": 16384,
+    body = {"model": used_model, "max_tokens": MAX_OUTPUT_TOKENS,
             "system": sys_blocks, "tools": tool_blocks, "messages": messages}
     data, used_model = _anthropic_post(replace(settings, model=used_model), body, transport)
     _add_usage(usage, data.get("usage"))
+    if data.get("stop_reason") == "max_tokens":
+        data, used_model = _retry_compact(settings, body, used_model, usage, transport)
     return {"text": _anthropic_text(data), "model": used_model, "trace": trace, "turns": max_turns + 1, "usage": usage}
 
 
