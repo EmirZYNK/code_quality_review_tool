@@ -20,7 +20,7 @@ from quality_studio.ai_detector import analyze_authorship, compare_codes, evalua
 from quality_studio.astview import category_counts, finding_nodes, rule_table, tree_text
 from quality_studio.benchmark import BenchmarkOptions, benchmark, benchmark_project, docker_status, summarize
 from quality_studio.codeview import render_code
-from quality_studio.compare import evaluate_dataset, load_dataset
+from quality_studio.compare import evaluate_dataset, load_dataset, load_tasks, paired_comparison
 from quality_studio.diffview import render_side_by_side
 from quality_studio.engine import analyze
 from quality_studio.evaluation import evaluate
@@ -1272,7 +1272,27 @@ def _pair_compare_tab() -> None:
     _pair_compare_result(cmp)
 
 
-def _show_csv_results(samples) -> None:
+def _paired_panel(raw: bytes, labels: list[str]) -> None:
+    """Paired (same task) comparison, shown only when the CSV has a 'task' column."""
+    rows = load_tasks(raw)
+    if not rows or len(labels) < 2:
+        return
+    st.markdown("**Paired comparison (same task under every label)**")
+    st.caption("Wilcoxon signed-rank on per-task mean densities; rank-biserial is the paired effect size "
+               "(+1: first label always higher). Needs at least 6 tasks present under both labels.")
+    for index, first in enumerate(labels):
+        for second in labels[index + 1:]:
+            paired = paired_comparison(rows, first, second)
+            st.write(f"{first} vs {second}: {paired['paired_tasks']} paired tasks")
+            table = []
+            for key, name in (("defect_density", "Defect density"), ("ai_indicator_density", "AI-indicator density")):
+                stat = paired[key]
+                table.append({"metric": name, **({k: v for k, v in stat.items() if k != "computable"}
+                                                 if stat["computable"] else {"note": stat["reason"]})})
+            st.dataframe(table, hide_index=True)
+
+
+def _show_csv_results(samples, raw: bytes | None = None) -> None:
     try:
         result = evaluate_dataset(samples)
     except ValueError as exc:
@@ -1285,6 +1305,8 @@ def _show_csv_results(samples) -> None:
         st.markdown(f"**{pair['a']} ve {pair['b']}** (n = {pair['n_a']} / {pair['n_b']})")
         _render_glass_table(_comparison_rows(pair))
         st.caption(f"Fisher exact p: {pair['syntax_error_fisher_p']}")
+    if raw is not None:
+        _paired_panel(raw, sorted(result["labels"]))
     det_eval = evaluate_authorship_dataset(samples)
     bm = det_eval["binary_metrics"]
     if bm["total"]:
@@ -1311,7 +1333,8 @@ def _dataset_tab() -> None:
                 st.error("CSV en fazla 5 MB olabilir")
                 return
             try:
-                _show_csv_results(load_dataset(upload.getvalue()))
+                raw = upload.getvalue()
+                _show_csv_results(load_dataset(raw), raw)
             except ValueError as exc:
                 st.error(str(exc))
         elif run_demo:
@@ -1319,7 +1342,8 @@ def _dataset_tab() -> None:
             if not demo_path.is_file():
                 st.error("data/example_dataset.csv bulunamadı.")
                 return
-            _show_csv_results(load_dataset(demo_path.read_bytes()))
+            raw = demo_path.read_bytes()
+            _show_csv_results(load_dataset(raw), raw)
 
 
 def _evaluation_tab() -> None:
@@ -1776,10 +1800,10 @@ def _hybrid_tab() -> None:
 def _guide_text() -> None:
     st.subheader("Katmanlar ve Sunum Rehberi")
     _render_glass_table([
-      {"Katman": "Statik (AST)", "Rolü": "Bulur ve doğrular", "Kanıt gücü": "Kural tabanlı"},
-      {"Katman": "LLM", "Rolü": "Doğrular/eler, açıklar, düzeltme önerir", "Kanıt gücü": "Doğrulanmaya tabi"},
-      {"Katman": "Dinamik (çalıştırma)", "Rolü": "Davranışı ve hızı ölçer", "Kanıt gücü": "Denenen girdiler için ölçüm"},
-  ])
+        {"Katman": "Statik (AST)", "Rolü": "Bulur ve doğrular", "Kanıt gücü": "Kural tabanlı"},
+        {"Katman": "LLM", "Rolü": "Doğrular/eler, açıklar, düzeltme önerir", "Kanıt gücü": "Doğrulanmaya tabi"},
+        {"Katman": "Dinamik (çalıştırma)", "Rolü": "Davranışı ve hızı ölçer", "Kanıt gücü": "Denenen girdiler için ölçüm"},
+    ])
 
 
 # --------------------------------------------------------------------------- Ana sayfa (Calendly tarzı tanıtım)

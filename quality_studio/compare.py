@@ -179,3 +179,79 @@ def evaluate_dataset(samples, config: Config | None = None, *, seed: int = 0) ->
     pairs = list(itertools.combinations(sorted(groups), 2))
     comparisons = [_compare_pair(a, b, groups, len(pairs), seed) for a, b in pairs]
     return {"labels": summary, "comparisons": comparisons, "warnings": _warnings(summary), "seed": seed}
+
+
+# ---------------------------------------------------------------------------------------------
+# Paired analysis: the same task solved under each label (CSV column 'task').
+# ---------------------------------------------------------------------------------------------
+MIN_PAIRED_TASKS = 6
+
+
+def load_tasks(raw: bytes | str, max_rows: int = MAX_ROWS) -> list[tuple[str, str, str]]:
+    """Parse a 'label,code,task' CSV into (label, code, task); rows without a task are skipped."""
+    samples = load_dataset(raw, max_rows)
+    text = raw.decode("utf-8-sig") if isinstance(raw, bytes) else raw
+    previous = csv.field_size_limit(MAX_SAMPLE_CHARS * 2)
+    try:
+        reader = csv.DictReader(io.StringIO(text))
+        if "task" not in (reader.fieldnames or []):
+            return []
+        tasks = [(row.get("task") or "").strip() for row in reader]
+    finally:
+        csv.field_size_limit(previous)
+    return [(label, code, task) for (label, code), task in zip(samples, tasks) if task]
+
+
+def _matched_rank_biserial(diffs: list[float]) -> float:
+    """Effect size for paired data: (rank sum of positive - negative differences) / total rank sum."""
+    nonzero = [d for d in diffs if d != 0]
+    if not nonzero:
+        return 0.0
+    ranks = stats.rankdata([abs(d) for d in nonzero])
+    pos = sum(r for r, d in zip(ranks, nonzero) if d > 0)
+    neg = sum(r for r, d in zip(ranks, nonzero) if d < 0)
+    return float((pos - neg) / (pos + neg))
+
+
+def _paired_metric(diffs: list[float]) -> dict:
+    if len(diffs) < MIN_PAIRED_TASKS:
+        return {"computable": False,
+                "reason": f"Need at least {MIN_PAIRED_TASKS} tasks present under both labels (have {len(diffs)})."}
+    if all(d == 0 for d in diffs):
+        p = 1.0
+    else:
+        p = float(stats.wilcoxon(diffs, alternative="two-sided").pvalue)
+    return {"computable": True, "tasks": len(diffs),
+            "mean_difference": round(statistics.fmean(diffs), 3),
+            "median_difference": round(statistics.median(diffs), 3),
+            "a_higher_in": sum(d > 0 for d in diffs), "b_higher_in": sum(d < 0 for d in diffs),
+            "ties": sum(d == 0 for d in diffs), "p_value": round(p, 6),
+            "rank_biserial": round(_matched_rank_biserial(diffs), 3)}
+
+
+def paired_comparison(rows, label_a: str, label_b: str, config: Config | None = None) -> dict:
+    """Wilcoxon signed-rank test on per-task mean densities (a minus b).
+
+    Each task is first averaged within a label, so several authors per task count once.
+    Samples with syntax errors are excluded from densities and reported.
+    """
+    density: dict[tuple[str, str], dict[str, list[float]]] = {}
+    bad = {label_a: 0, label_b: 0}
+    for label, code, task in rows:
+        if label not in (label_a, label_b):
+            continue
+        result = analyze(code, config)
+        if not result.valid:
+            bad[label] += 1
+            continue
+        nonblank = result.metrics["nonblank_lines"]
+        entry = density.setdefault((label, task), {"defect": [], "ai": []})
+        entry["defect"].append(finding_density(result.findings, nonblank))
+        entry["ai"].append(finding_density(result.findings, nonblank, ai_patterns=True))
+    tasks = sorted({t for (lab, t) in density if lab == label_a} & {t for (lab, t) in density if lab == label_b})
+    out = {"a": label_a, "b": label_b, "paired_tasks": len(tasks), "syntax_errors": bad}
+    for key, name in (("defect", "defect_density"), ("ai", "ai_indicator_density")):
+        diffs = [statistics.fmean(density[(label_a, t)][key]) - statistics.fmean(density[(label_b, t)][key])
+                 for t in tasks]
+        out[name] = _paired_metric(diffs)
+    return out
