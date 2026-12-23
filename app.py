@@ -261,6 +261,46 @@ def _code_viewer(code: str, findings: list[dict], key_prefix: str = "cv") -> Non
     components.html(render_code(code, findings, focus_line=focus), height=height, scrolling=True)
 
 
+def _fmt(value: float) -> str:
+    return f"{value:.1f}".rstrip("0").rstrip(".") if isinstance(value, float) else str(value)
+
+
+def _diff_chip(a: float, b: float, labels: tuple[str, str], better: str | None) -> str:
+    """'B daha yüksek (+62)' style chip; green or red when the metric has a better direction."""
+    diff = b - a
+    if not diff:
+        return '<span class="qs-cmpbar-chip same">aynı</span>'
+    word = "daha yüksek" if diff > 0 else "daha düşük"
+    tone = "neutral" if better is None else ("good" if (diff < 0) == (better == "lower") else "bad")
+    return f'<span class="qs-cmpbar-chip {tone}">{escape(labels[1])} {word} ({"+" if diff > 0 else "−"}{_fmt(abs(diff))})</span>'
+
+
+def _compare_bars(title: str, lead: str, rows: list[dict], labels: tuple[str, str]) -> None:
+    """Two values per metric as labelled HTML bars, each metric on its own scale, with what the metric means.
+
+    rows: {"name", "note", "a", "b", "max" (optional scale), "unit" (optional), "better" ("lower"/"higher"/None)}.
+    """
+    body = []
+    for row in rows:
+        a, b = row["a"], row["b"]
+        top = max(row.get("max") or 0, a, b) or 1
+        unit = row.get("unit", "")
+        bars = "".join(
+            f'<div class="qs-cmpbar-line"><span>{escape(label)}</span>'
+            f'<div class="qs-cmpbar-track"><i class="{cls}" style="width:{100 * value / top:.1f}%"></i></div>'
+            f'<b>{_fmt(value)}{escape(unit)}</b></div>'
+            for label, value, cls in ((labels[0], a, "a"), (labels[1], b, "b")))
+        body.append(f'<div class="qs-cmpbar-row"><div class="qs-cmpbar-head"><strong>{escape(row["name"])}</strong>'
+                    f'{_diff_chip(a, b, labels, row.get("better"))}</div>'
+                    f'<div class="qs-cmpbar-note">{escape(row["note"])}</div>{bars}</div>')
+    st.markdown(f"#### {escape(title)}")
+    st.markdown(
+        f'<div class="qs-cat qs-cmpbar"><p class="qs-cat-lead">{lead}</p>'
+        '<p class="qs-cat-help">Her ölçüt kendi ölçeğinde çizilir: çubuk uzunlukları yalnızca aynı ölçütteki iki değeri '
+        f'karşılaştırır. Ölçütün ne anlama geldiği başlığının altında yazar.</p>{"".join(body)}</div>',
+        unsafe_allow_html=True)
+
+
 def _impact_metrics(effect: dict) -> None:
     c1, c2, c3, c4 = st.columns(4)
     c1.metric("Kalite skoru", f"{effect['score_before']} → {effect['score_after']}", delta=effect["score_delta"])
@@ -273,9 +313,19 @@ def _impact_metrics(effect: dict) -> None:
 def _impact_tables(effect: dict) -> None:
     labels = {"nonblank_lines": "Boş olmayan satır", "branches": "Dallanma", "loops": "Döngü",
               "functions": "Fonksiyon", "complexity_total": "Karmaşıklık (toplam)", "ast_nodes": "AST düğümü"}
-    frame = pd.DataFrame([{"Ölçüt": label, "Önce": effect["before"][key], "Sonra": effect["after"][key]}
-                          for key, label in labels.items()]).set_index("Ölçüt")
-    st.bar_chart(frame)
+    notes = {"nonblank_lines": "Kodun uzunluğu; tek başına iyi ya da kötü değildir.",
+             "branches": "if/elif/else sayısı; azalırsa akışı izlemek kolaylaşır.",
+             "loops": "for/while sayısı.",
+             "functions": "Fonksiyon sayısı; düzeltme fonksiyon eklemiş ya da silmiş olabilir.",
+             "complexity_total": "Bütün fonksiyonların döngüsel karmaşıklığı toplamı; düşükse kod daha basittir.",
+             "ast_nodes": "Sözdizim ağacındaki düğüm sayısı; kodun ne kadar iş yaptığının kaba ölçüsü."}
+    lower_better = {"branches", "complexity_total"}
+    rows = [{"name": label, "note": notes[key], "a": effect["before"][key], "b": effect["after"][key],
+             "better": "lower" if key in lower_better else None} for key, label in labels.items()]
+    changed = [f"{r['name']} {_fmt(r['a'])} → {_fmt(r['b'])}" for r in rows if r["a"] != r["b"]]
+    lead = ("Değişenler: " + escape(", ".join(changed)) + "." if changed
+            else "Kodun yapısı değişmedi: düzeltme satır, dal ve döngü sayısına dokunmadan ifadeleri değiştirdi.")
+    _compare_bars("Düzeltme kodun yapısını nasıl değiştirdi?", lead, rows, ("Önce", "Sonra"))
     for key, title in (("resolved_rules", "Çözülen bulgular"), ("introduced_rules", "Yeni bulgular")):
         if effect[key]:
             st.markdown(f"**{title}**")
@@ -1283,14 +1333,25 @@ def _pair_compare_result(cmp: dict) -> None:
     m2.metric("Kod B · YZ Olasılığı", f"%{cmp['second']['ai_score']}", delta=cmp["second"]["verdict_tr"])
     m3.metric("Fark (Kod B - Kod A)", f"{cmp['score_diff']:+d} puan")
     st.info(cmp["summary"])
-    chart_df = pd.DataFrame([
-        {"Ölçüt": "YZ Olasılığı (%)", "Kod A": cmp["first"]["ai_score"], "Kod B": cmp["second"]["ai_score"]},
-        {"Ölçüt": "100 satırda AIP yoğunluğu", "Kod A": cmp["first"]["features"]["aip_density"],
-         "Kod B": cmp["second"]["features"]["aip_density"]},
-        {"Ölçüt": "Ort. değişken uzunluğu", "Kod A": cmp["first"]["features"]["avg_identifier_length"],
-         "Kod B": cmp["second"]["features"]["avg_identifier_length"]},
-    ]).set_index("Ölçüt")
-    st.bar_chart(chart_df)
+    first, second = cmp["first"], cmp["second"]
+    rows = [
+        {"name": "YZ olasılığı", "unit": "%", "max": 100, "a": first["ai_score"], "b": second["ai_score"],
+         "note": "Dedektörün tahmini: %60 ve üstü YZ üretimi, %40–59 belirsiz, %40 altı insan yazımı sayılır."},
+        {"name": "100 satırda YZ kalıbı (AIP)", "max": 15, "a": first["features"]["aip_density"],
+         "b": second["features"]["aip_density"],
+         "note": "YZ kalıbı kurallarının 100 satırda kaç kez tetiklendiği: 6 ve üstü YZ sinyali, 15 ve üstü güçlü sinyal."},
+        {"name": "Ortalama ad uzunluğu", "unit": " kr.", "max": 20, "a": first["features"]["avg_identifier_length"],
+         "b": second["features"]["avg_identifier_length"],
+         "note": "Değişken ve fonksiyon adlarının ortalama karakter sayısı: 13 ve üstü YZ, 7 ve altı insan eğilimi."},
+        {"name": "Yorum satırı oranı", "unit": "%", "max": 30,
+         "a": round(first["features"]["comment_ratio"] * 100), "b": round(second["features"]["comment_ratio"] * 100),
+         "note": "Yorum satırlarının koda oranı: %15 ve üstü YZ eğilimi."},
+    ]
+    higher = sum(r["b"] > r["a"] for r in rows)
+    lead = (f"Kod B, {len(rows)} ölçütün <b>{higher}</b> tanesinde Kod A'dan yüksek. Dedektör YZ olasılığını "
+            "aşağıdaki diğer üç ölçütten, docstring/tip belirteci kapsamından ve comprehension kullanımından "
+            "topladığı puanlarla hesaplar.")
+    _compare_bars("Hangi kod YZ'ye daha çok benziyor?", lead, rows, ("Kod A", "Kod B"))
     _render_glass_table(cmp["feature_rows"])
     sig_left, sig_right = st.columns(2)
     with sig_left:

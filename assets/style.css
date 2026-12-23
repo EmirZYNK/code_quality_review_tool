@@ -603,3 +603,22 @@ code, pre, kbd, samp, [data-testid="stCode"] code, [data-testid="stCode"] pre, [
   font-size: 13px; color: var(--text); }
 .qs-cat-legend span { display: inline-flex; align-items: center; gap: 6px; }
 .qs-cat-legend i { width: 14px; height: 14px; border-radius: 4px; display: inline-block; }
+
+/* ================================================================ İki değerli karşılaştırma çubukları
+   (İnsan vs YZ: Kod A / Kod B; Tek dosya: Önce / Sonra). Her ölçüt kendi ölçeğinde, açıklamasıyla. */
+.qs-cmpbar-row { padding: 14px 0; border-top: 1px solid #EDF2F8; }
+.qs-cmpbar-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.qs-cmpbar-head strong { font-size: 15.5px; color: var(--navy); }
+.qs-cmpbar-note { font-size: 13.5px; color: var(--text); margin: 2px 0 10px; }
+.qs-cmpbar-line { display: grid; grid-template-columns: 70px 1fr 90px; gap: 12px; align-items: center; margin: 5px 0; }
+.qs-cmpbar-line span { font-size: 13.5px; font-weight: 700; color: var(--text); }
+.qs-cmpbar-line b { font-size: 16px; color: var(--navy); text-align: right; white-space: nowrap; }
+.qs-cmpbar-track { height: 22px; border-radius: 7px; background: var(--rail); overflow: hidden; }
+.qs-cmpbar-track i { display: block; height: 100%; border-radius: 7px; min-width: 3px; }
+.qs-cmpbar-track i.a { background: #8FB4E8; }
+.qs-cmpbar-track i.b { background: var(--blue); }
+.qs-cmpbar-chip { font-size: 12.5px; font-weight: 700; padding: 3px 12px; border-radius: 999px; white-space: nowrap;
+  background: var(--blue-soft); color: var(--blue); }
+.qs-cmpbar-chip.good { background: var(--green-soft); color: var(--green); }
+.qs-cmpbar-chip.bad { background: var(--red-soft); color: #C2272D; }
+.qs-cmpbar-chip.same { background: var(--rail); color: var(--text); }
