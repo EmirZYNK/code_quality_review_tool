@@ -17,7 +17,7 @@ import streamlit.components.v1 as components
 
 from quality_studio import hybrid, landing, llm, project_agent, project_index
 from quality_studio.ai_detector import analyze_authorship, compare_codes, evaluate_authorship_dataset
-from quality_studio.astview import category_counts, finding_nodes, rule_table, tree_text
+from quality_studio.astview import category_breakdown, finding_nodes, rule_table, tree_text
 from quality_studio.benchmark import BenchmarkOptions, benchmark, benchmark_project, docker_status, summarize
 from quality_studio.codeview import render_code
 from quality_studio.compare import evaluate_dataset, load_dataset, load_tasks, paired_comparison
@@ -376,12 +376,56 @@ def _static_tree(code: str, findings: list[dict]) -> None:
     st.code(tree_text(code, findings, only_flagged=only_flagged), language=None)
 
 
+# Severity groups of the category bars, from most to least severe: (css class, label, severities).
+_SEVERITY_BANDS = [("bad", "yüksek", ("critical", "high")), ("warn", "orta", ("medium",)),
+                   ("low", "düşük", ("low",)), ("info", "bilgi", ("info",))]
+
+
+def _category_sentence(rows: list[dict]) -> str:
+    top = max(rows, key=lambda r: r["count"])
+    text = f"En çok bulgu <b>{escape(top['category'])}</b> sınıfında ({top['count']} bulgu, %{top['share']})."
+    severe = [r for r in rows if r["severities"].get("high", 0) + r["severities"].get("critical", 0)]
+    if severe:
+        names = ", ".join(f"{escape(r['category'])} ({r['severities'].get('high', 0) + r['severities'].get('critical', 0)})"
+                          for r in severe)
+        text += f" Yüksek önemli bulgular: <b>{names}</b>; önce bunlara bakın."
+    else:
+        text += " Yüksek önemli bulgu yok."
+    return text
+
+
+def _category_row(row: dict, largest: int) -> str:
+    segments = "".join(
+        f'<i class="{cls}" style="width:{100 * n / largest:.1f}%" title="{n} {label}"></i>'
+        for cls, label, keys in _SEVERITY_BANDS if (n := sum(row["severities"].get(k, 0) for k in keys)))
+    rules = " · ".join(f"<code>{escape(rule)}</code> satır {', '.join(map(str, lines))}"
+                       for rule, lines in row["rules"].items())
+    return (f'<div class="qs-cat-row"><div class="qs-cat-name">{escape(row["category"])}</div>'
+            f'<div class="qs-cat-bar">{segments}</div>'
+            f'<div class="qs-cat-num"><b>{row["count"]}</b> bulgu <span>%{row["share"]}</span></div>'
+            f'<div class="qs-cat-rules">{rules}</div></div>')
+
+
+def _category_chart(findings: list[dict]) -> None:
+    """Findings per category as labelled HTML bars, split by severity, with the rules behind each bar."""
+    rows = category_breakdown(findings)
+    largest = max(r["count"] for r in rows)
+    legend = "".join(f'<span><i class="{cls}"></i>{label}</span>' for cls, label, _ in _SEVERITY_BANDS)
+    st.markdown("#### 3) Kategori dağılımı: bulgular hangi tür sorunlarda toplanıyor?")
+    st.markdown(
+        f'<div class="qs-cat"><p class="qs-cat-lead">{_category_sentence(rows)}</p>'
+        '<p class="qs-cat-help">Her satır bir sorun sınıfı. Çubuğun uzunluğu bulgu sayısını, renkleri önem '
+        'derecesini gösterir; altında hangi kuralın hangi satırda tetiklendiği yazar. Sıralama en önemli '
+        f'bulgudan başlar.</p>{"".join(_category_row(r, largest) for r in rows)}'
+        f'<div class="qs-cat-legend">{legend}</div></div>',
+        unsafe_allow_html=True)
+
+
 def _static_findings(code: str, findings: list[dict]) -> None:
     st.markdown("#### 2) Düğüm eşleşmeleri")
     if findings:
         _render_glass_table(finding_nodes(code, findings))
-        st.markdown("#### 3) Kategori dağılımı")
-        st.bar_chart(pd.Series(category_counts(findings), name="Bulgu"))
+        _category_chart(findings)
     else:
         st.success("Bu kodda bulgu çıkmadı.")
 

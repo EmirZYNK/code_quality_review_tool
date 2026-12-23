@@ -149,6 +149,36 @@ def category_counts(findings: list[dict]) -> dict[str, int]:
     return dict(counts.most_common())
 
 
+_SEVERITY_RANK = {"critical": 4, "high": 3, "medium": 2, "low": 1, "info": 0}
+
+
+def category_breakdown(findings: list[dict]) -> list[dict]:
+    """One row per category: count, share, findings per severity, and which rules fired on which lines.
+
+    Ordered by the most severe finding first, then by count: a category with one high-severity
+    finding needs attention before one with three style findings.
+    """
+    total = len(findings)
+    groups: dict[str, list[dict]] = {}
+    for f in findings:
+        groups.setdefault(f["category"], []).append(f)
+    rows = []
+    for category, items in groups.items():
+        severities = Counter(f["severity"] for f in items)
+        rules: dict[str, list[int]] = {}
+        for f in sorted(items, key=lambda f: (f["rule"], f["line"])):
+            rules.setdefault(f["rule"], []).append(f["line"])
+        rows.append({
+            "category": CATEGORY_TR.get(category, category),
+            "count": len(items),
+            "share": round(100 * len(items) / total) if total else 0,
+            "severities": dict(severities),
+            "worst": max((_SEVERITY_RANK.get(f["severity"], 0) for f in items), default=0),
+            "rules": rules,
+        })
+    return sorted(rows, key=lambda r: (-r["worst"], -r["count"], r["category"]))
+
+
 def rule_table(findings: list[dict]) -> list[dict]:
     """The whole rule catalogue, with how many times each rule fired on this code."""
     fired = Counter(f["rule"] for f in findings)
