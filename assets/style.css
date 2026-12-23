@@ -577,3 +577,29 @@ code, pre, kbd, samp, [data-testid="stCode"] code, [data-testid="stCode"] pre, [
 /* Kod alanları (Sonra sürümü, kaynak kod, Kod A/B) st.code ile aynı boyda */
 [data-testid="stTextArea"] textarea { font-size: 14.5px !important; line-height: 1.6 !important; }
 .qs-table-wrap .qs-glass-table { margin: 0 !important; }
+
+/* ================================================================ Kategori dağılımı (Statik katman)
+   Etiketli yatay çubuklar: sınıf adı, önem derecesine göre renkli çubuk, sayı ve yüzde, altında kurallar. */
+.qs-cat { border: 1px solid var(--border); border-radius: 18px; padding: 20px 24px 16px; background: #FFFFFF; margin: 4px 0 18px; }
+.qs-cat-lead { font-size: 16px; color: var(--navy); margin: 0 0 6px; line-height: 1.5; }
+.qs-cat-help { font-size: 14px; color: var(--text); margin: 0 0 16px; line-height: 1.5; }
+.qs-cat-row { display: grid; grid-template-columns: 150px 1fr 120px; gap: 4px 16px; align-items: center;
+  padding: 12px 0; border-top: 1px solid #EDF2F8; }
+.qs-cat-name { font-weight: 800; color: var(--navy); font-size: 15px; }
+.qs-cat-bar { display: flex; height: 26px; border-radius: 8px; overflow: hidden; background: var(--rail); }
+.qs-cat-bar i { display: block; height: 100%; }
+.qs-cat-bar i + i { border-left: 2px solid #FFFFFF; }
+.qs-cat i.bad { background: #E5484D; }
+.qs-cat i.warn { background: #F5A524; }
+.qs-cat i.low { background: #3B82F6; }
+.qs-cat i.info { background: #A7B6C8; }
+.qs-cat-num { font-size: 14px; color: var(--text); white-space: nowrap; }
+.qs-cat-num b { font-size: 18px; color: var(--navy); margin-right: 2px; }
+.qs-cat-num span { margin-left: 6px; font-weight: 700; color: var(--blue); }
+.qs-cat-rules { grid-column: 2 / 4; font-size: 13.5px; color: var(--text); }
+.qs-cat-rules code { font-family: var(--code-font); font-size: 12.5px; color: var(--navy); background: var(--rail);
+  border: 1px solid var(--border); padding: 1px 6px; border-radius: 6px; }
+.qs-cat-legend { display: flex; gap: 18px; flex-wrap: wrap; padding-top: 12px; border-top: 1px solid #EDF2F8;
+  font-size: 13px; color: var(--text); }
+.qs-cat-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.qs-cat-legend i { width: 14px; height: 14px; border-radius: 4px; display: inline-block; }
